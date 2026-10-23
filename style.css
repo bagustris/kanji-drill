@@ -23,6 +23,14 @@
   --mastery-familiar: #d9a441;
   --mastery-mastered: #2e7d32;
   --radius: 12px;
+  /* Kanji composition (なりたち) per-component palette — see
+     KANJI_PART_COLORS in app.js. Kept away from --accent/--correct/
+     --incorrect's red/green so a component's color never reads as a
+     right/wrong or "this is the target" signal. */
+  --kanji-part-1: #2f6fb0;
+  --kanji-part-2: #7d4fa8;
+  --kanji-part-3: #16806f;
+  --kanji-part-4: #b4650f;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -36,6 +44,12 @@
        against both --bg and --card-bg. */
     --accent-ink: #e86a5c;
     --muted: #a89e90;
+    /* Brightened the same way --accent-ink is above, for the same contrast
+       reason (dark-mode background needs more lightness). */
+    --kanji-part-1: #6fa8e0;
+    --kanji-part-2: #b992d9;
+    --kanji-part-3: #4fc9b0;
+    --kanji-part-4: #e0985a;
   }
 }
 
@@ -901,6 +915,22 @@ html, body {
   display: none;
 }
 
+/* Drives .kvg-stroke-dot (app.js's addStrokeTraceDots/animateStrokeOrder):
+   invisible at the stroke's start, pops in almost instantly (a pen touching
+   down, not fading in), travels the full stroke at a steady rate, then fades
+   out right at the end — offset-distance and opacity are independently
+   interpolated between whichever keyframes mention them, so leaving
+   offset-distance out of the 4%/71% keyframes still linearly interpolates it
+   across the full 0%-100% span. animation-fill-mode: both (set where this is
+   applied) holds the 0% state before its delay elapses and the 100% state
+   once it ends, so nothing needs to be set inline for either. */
+@keyframes kvg-stroke-trace {
+  0% { opacity: 0; offset-distance: 0%; }
+  4% { opacity: 1; }
+  71% { opacity: 1; }
+  100% { opacity: 0; offset-distance: 100%; }
+}
+
 .quiz-kanji.is-word,
 .quiz-kanji.is-sentence,
 .quiz-kanji.is-reverse {
@@ -967,6 +997,14 @@ html, body {
 
 .quiz-composition.hidden { display: none; }
 
+/* De-emphasized against the colored component spans on either side of it —
+   same relationship .reading-sep has to the readings it separates. */
+.composition-sep {
+  color: var(--muted);
+  font-weight: normal;
+  opacity: 0.7;
+}
+
 .quiz-instruction {
   color: var(--muted);
   font-size: 0.9rem;
@@ -981,15 +1019,11 @@ html, body {
 
 .okurigana {
   /* Okurigana (the kana a reading contributes that the kanji itself doesn't
-     carry, e.g. the い of 永: なが.い) is greyed rather than accented: it's
-     context, not the part being learned, so it should recede next to the
-     kanji-derived core of the reading. */
-  color: var(--muted);
-}
-
-.option-btn.correct .okurigana,
-.option-btn.incorrect .okurigana {
-  color: inherit;
+     carry, e.g. the い of 永: なが.い) recedes next to the kanji-derived core
+     of the reading. Opacity rather than a fixed grey, so it stays visibly
+     lighter on any background — including the white-on-green/red of a
+     revealed answer button, where a grey (or inherited) colour vanished. */
+  opacity: 0.45;
 }
 
 .quiz-options {
@@ -1429,3 +1463,54 @@ html, body {
   .quiz-kanji { font-size: 7.5rem; }
   .quiz-kanji svg { width: 10rem; height: 10rem; }
 }
+
+/* Search (home screen) */
+.search-form { margin: 0 0 1rem; }
+.search-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.7rem 0.9rem;
+  font: inherit;
+  color: var(--fg);
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.search-input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.search-results {
+  list-style: none;
+  margin: -0.5rem 0 1rem;
+  padding: 0;
+  max-height: 18rem;
+  overflow-y: auto;
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.search-results.hidden { display: none; }
+.search-results li + li { border-top: 1px solid var(--border); }
+.search-result {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+  width: 100%;
+  padding: 0.55rem 0.9rem;
+  font: inherit;
+  text-align: left;
+  color: var(--fg);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.search-result:hover, .search-result:focus-visible { background: var(--border); }
+.search-result-kanji { font-size: 1.6rem; }
+.search-result-reading { flex: 1; }
+.search-result-meaning { color: var(--muted); font-size: 0.85rem; }
+.search-empty { padding: 0.7rem 0.9rem; color: var(--muted); }
+.search-empty span { margin-left: 0.5rem; font-size: 0.85rem; }
+
+/* Lookup 使い方 rows: furigana over the target word, kept clear of the line
+   above/below so the ruby text doesn't collide with the translation. */
+.ex-usage { line-height: 2; }
+.ex-usage rt { font-size: 0.5em; color: var(--accent-ink); }
+.ex-usage .quiz-target-kanji { color: var(--accent-ink); font-weight: bold; }

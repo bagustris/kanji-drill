@@ -119,6 +119,13 @@
     <h2>学年を選んでください</h2>
     <p class="subtitle">Choose a grade to start drilling</p>
 
+    <form id="search-form" class="search-form" role="search" autocomplete="off">
+      <input id="search-input" class="search-input" type="search" inputmode="search"
+        placeholder="漢字・よみ・意味で検索  Search kanji, reading, meaning"
+        aria-label="漢字を検索 Search kanji" enterkeyhint="search">
+    </form>
+    <ul id="search-results" class="search-results hidden"></ul>
+
     <div class="mode-toggle" role="tablist">
       <button class="mode-btn active" data-mode="kanji"><span class="key-badge key-badge-corner shortcut-hint">K</span>漢字<span>Kanji</span></button>
       <button class="mode-btn" data-mode="word"><span class="key-badge key-badge-corner shortcut-hint">W</span>言葉<span>Words</span></button>
@@ -195,6 +202,7 @@
         <button class="quiz-grade-btn quiz-grade-easy" data-quality="easy" type="button"><span class="key-badge key-badge-corner">4</span>簡単<span>Easy</span></button>
       </div>
       <div id="quiz-examples" class="quiz-examples hidden"></div>
+      <div id="quiz-usage" class="quiz-examples hidden"></div>
       <button id="quiz-continue" class="quiz-continue hidden" type="button">つづける →<span>タップ / Tap or press → Enter Space</span></button>
     </div>
   </section>

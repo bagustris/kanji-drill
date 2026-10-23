@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'kanji-drill-v48';
+const CACHE_VERSION = 'kanji-drill-v55';
 
 const CORE_ASSETS = [
   '.',

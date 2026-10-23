@@ -10,6 +10,9 @@ const state = {
   // Learn (flashcard) sessions reuse the cumulative-review pool/screen but
   // self-grade instead of picking from options — see startCumulative/renderQuestion.
   isLearn: false,
+  // Search lookup: a read-only Learn-style card deck (no self-grading, no
+  // progress recorded) opened from the home screen's search box.
+  isLookup: false,
   itemList: [],
   // Non-null only for a weak-spot (にがて) round: a filter applied to
   // itemList to get the subset pickQuestions() draws from (leeches only).
@@ -63,8 +66,12 @@ const el = {
   quizAnswerReveal: document.getElementById('quiz-answer-reveal'),
   quizGradeButtons: document.getElementById('quiz-grade-buttons'),
   quizExamples: document.getElementById('quiz-examples'),
+  quizUsage: document.getElementById('quiz-usage'),
   quizContinue: document.getElementById('quiz-continue'),
   quizLeechBadge: document.getElementById('quiz-leech-badge'),
+  searchForm: document.getElementById('search-form'),
+  searchInput: document.getElementById('search-input'),
+  searchResults: document.getElementById('search-results'),
   btnReview: document.getElementById('btn-review'),
   reviewBtnLabel: document.getElementById('review-btn-label'),
   reviewCount: document.getElementById('review-count'),
@@ -162,7 +169,8 @@ el.btnHome.addEventListener('click', () => showScreen('home'));
 el.btnHomeTitle.addEventListener('click', () => showScreen('home'));
 el.btnRetry.addEventListener('click', () => startRound());
 el.quizContinue.addEventListener('click', () => {
-  if (state.awaitingContinue) advanceQuestion();
+  if (state.isLookup) stepLookup(1);
+  else if (state.awaitingContinue) advanceQuestion();
 });
 el.quizGradeButtons.querySelectorAll('.quiz-grade-btn').forEach((btn) => {
   btn.addEventListener('click', () => gradeCard(btn.dataset.quality));
@@ -511,6 +519,11 @@ function showScreen(name) {
   }
   state.awaitingContinue = false;
   el.quizContinue.classList.add('hidden');
+  // Lookup rides on the Learn flags; don't let them outlive the lookup.
+  if (name !== 'quiz' && state.isLookup) {
+    state.isLookup = false;
+    state.isLearn = false;
+  }
   state.screen = name;
   Object.entries(el.screens).forEach(([key, section]) => {
     section.classList.toggle('hidden', key !== name);
@@ -660,11 +673,36 @@ function pickQuestions(itemList, mode, count) {
   return picked;
 }
 
+// Folds kana scripts, drops the okurigana dot and strips (han)dakuten so a
+// rendaku'd reading (ほん -> ぼん/ぽん) still matches its base reading.
+function matchKey(reading) {
+  return foldSearchText(reading).normalize('NFD').replace(/[\u3099\u309A]/g, '');
+}
+
+// Keeps only example words whose reading contains the quizzed reading's core.
+function examplesForReading(examples, reading) {
+  if (!Array.isArray(examples)) return [];
+  const core = matchKey(coreReading(reading));
+  // On'yomi ending in く/き/ち/つ geminate before a following consonant
+  // (ガク -> がっこう), so the sokuon form counts as the same reading.
+  const geminated = /[くきちつ]$/.test(core) ? core.slice(0, -1) + 'っ' : null;
+  return examples.filter((ex) => {
+    if (!ex.reading) return false;
+    const key = matchKey(ex.reading);
+    return key.includes(core) || (geminated !== null && key.includes(geminated));
+  });
+}
+
 // Distractor selection is delegated to the Adaptive Learning Engine's
 // DistractorGenerator (js/learning/distractors/) instead of a random pick —
 // see README "Adaptive Distractor Generation" for how it ranks candidates.
 function buildQuestion(target, itemList, mode) {
   const correctReading = shuffle(target.readings)[0];
+  // Kanji/reverse example words are only shown when they use the reading
+  // being quizzed (本 ほん -> 本当, not 本 もと).
+  if (mode === 'kanji') {
+    target = { ...target, examples: examplesForReading(target.examples, correctReading) };
+  }
   const question = {
     id: ProgressManager.getQuestionId(mode, target.sourceGrade, itemText(target)),
     text: itemText(target),
@@ -749,8 +787,9 @@ function buildReverseQuestion(target, itemList) {
     isReverse: true,
     // Reverse mode reuses the same kanji-file data as kanji mode, so the
     // same example words are available and reinforce the same kanji -> word
-    // association, now shown after the correct kanji has been revealed.
-    examples: Array.isArray(target.examples) ? target.examples : [],
+    // association, now shown after the correct kanji has been revealed —
+    // limited to words using the reading that was prompted.
+    examples: examplesForReading(target.examples, reading),
   };
 }
 
@@ -813,12 +852,24 @@ const MODE_FILE = {
 // Every entry is tagged with the grade whose file it came from, in both
 // single-grade and review rounds, so nothing downstream needs to branch on
 // which kind of round it is — see pickQuestions().
-async function loadData(mode, grade) {
+const rawDataCache = new Map();
+function fetchGradeFile(mode, grade) {
   const { dir, prefix } = MODE_FILE[mode];
   const file = `${prefix}${grade}`;
-  const res = await fetch(`vendor/kanji-data/${dir}/${file}.json`);
-  if (!res.ok) throw new Error(`Failed to load ${file} data (HTTP ${res.status})`);
-  const entries = await res.json();
+  const key = `${dir}/${file}`;
+  if (!rawDataCache.has(key)) {
+    rawDataCache.set(key, fetch(`vendor/kanji-data/${key}.json`)
+      .then((res) => {
+        if (!res.ok) throw new Error(`Failed to load ${file} data (HTTP ${res.status})`);
+        return res.json();
+      })
+      .catch((err) => { rawDataCache.delete(key); throw err; }));
+  }
+  return rawDataCache.get(key);
+}
+
+async function loadData(mode, grade) {
+  const entries = await fetchGradeFile(mode, grade);
   return entries.map((entry) => ({
     ...entry,
     sourceGrade: grade,
@@ -950,7 +1001,12 @@ async function startSession(mode, { grade, isReview = false, isLearn = false, lo
     state.grade = grade;
     state.isReview = isReview;
     state.isLearn = isLearn;
+    state.isLookup = false;
+    const myLookupGen = ++lookupGen; // cancels a still-loading lookup
     state.itemList = await load();
+    // A lookup opened while this session was still loading wins (it's the
+    // later, deliberate action); don't overwrite it with a stale round.
+    if (lookupGen !== myLookupGen) return;
     // Stored as the filter function itself (not its result) — see the
     // doc comment on state.pickPool for why startRound() re-applies it fresh
     // on every round rather than freezing the leech set here.
@@ -1049,17 +1105,38 @@ function fetchKanjivgSvg(char) {
 const STROKE_DELAY_S = 0.3;
 const STROKE_DURATION_S = 0.35;
 
+// Also (re)starts each stroke's trace-dot (svg.kvgStrokeDots, set by
+// renderKanjiStrokeOrder via addStrokeTraceDots) on the kvg-stroke-trace
+// CSS animation (style.css) — one continuous, purely CSS-driven appear/
+// move/fade-out per dot, with the same per-stroke delay as its path, rather
+// than the path's own transition-based approach. A first version drove the
+// dot with transitions instead (matching the path's own mechanism) and
+// scheduled its fade-out via a second, later setTimeout; that measurably
+// failed under headless-Chrome testing — the JS-side value updated
+// correctly but the composited result didn't — and rather than trust that
+// as a headless-only artifact, a single keyframe animation sidesteps the
+// whole class of bug: there's no second JS-triggered mutation to
+// (potentially) not composite, so nothing to guard against staleness on
+// replay either. `animation: none` + a forced reflow restarts it cleanly,
+// the same reflow trick the path's stroke-dashoffset transition already
+// relies on (and one that DOES reflow both, since reflow is document-wide).
 function animateStrokeOrder(svg) {
   const paths = svg.querySelectorAll('[id^="kvg:StrokePaths"] path');
+  const dots = svg.kvgStrokeDots || [];
   paths.forEach((path, i) => {
     const len = path.getTotalLength();
+    const delay = i * STROKE_DELAY_S;
     path.style.transition = 'none';
     path.style.strokeDasharray = String(len);
     path.style.strokeDashoffset = String(len);
-    // force reflow so the transition below animates from this state
+    const dot = dots[i];
+    if (dot) dot.style.animation = 'none';
+    // force reflow so the path transition and the dot animation below both
+    // restart from this state rather than skipping straight to their target
     void path.getBoundingClientRect();
     path.style.transition = `stroke-dashoffset ${STROKE_DURATION_S}s ease-in-out`;
-    path.style.transitionDelay = `${i * STROKE_DELAY_S}s`;
+    path.style.transitionDelay = `${delay}s`;
+    if (dot) dot.style.animation = `kvg-stroke-trace ${STROKE_DURATION_S}s linear ${delay}s both`;
     requestAnimationFrame(() => { path.style.strokeDashoffset = '0'; });
   });
 }
@@ -1090,6 +1167,11 @@ async function renderKanjiStrokeOrder(char, myGen) {
     .replace(/stroke-width:3/g, 'stroke-width:4.5');
   el.quizKanji.innerHTML = svgHTML;
   const svg = el.quizKanji.querySelector('svg');
+  // Component color, then trace dots (which read each path's color), then
+  // the draw-in animation — see the design note above colorizeKanjiComponents
+  // for why these three layer rather than compete.
+  colorizeKanjiComponents(svg);
+  svg.kvgStrokeDots = addStrokeTraceDots(svg, svg.querySelectorAll('[id^="kvg:StrokePaths"] path'));
   animateStrokeOrder(svg);
   // Click-to-replay — it remains independent from the explicit Continue
   // button, so restudying stroke order never skips the revealed answer.
@@ -1129,6 +1211,25 @@ function renderKanjiPrompt(char, myGen) {
 // have exactly one (a historical/variant-form cross-reference, not a
 // composition) — both are treated as "nothing useful to show" rather than
 // rendering a single, uninformative "part".
+// Shared by parseKanjiComposition (a detached DOMParser doc, for the text
+// hint) and colorizeKanjiComponents (the live SVG already injected into
+// #quiz-kanji, for the glyph) — both a Document and an Element support the
+// same querySelector, so one pair of helpers walks the tree for either.
+// KanjiVG's whole-character group is always the sole child of the
+// [id^="kvg:StrokePaths"] wrapper.
+function kanjiCompositionRoot(container) {
+  const strokePaths = container.querySelector('[id^="kvg:StrokePaths"]');
+  return strokePaths && strokePaths.firstElementChild;
+}
+
+// Direct children only — see parseKanjiComposition's doc comment on why
+// depth matters (KanjiVG recurses to primitive strokes; only depth-1 groups
+// are textbook-level components).
+function kanjiComponentGroups(root) {
+  if (!root) return [];
+  return [...root.children].filter((node) => node.tagName === 'g' && node.getAttribute('kvg:element'));
+}
+
 function parseKanjiComposition(svgText) {
   if (!svgText) return [];
   let doc;
@@ -1137,13 +1238,88 @@ function parseKanjiComposition(svgText) {
   } catch {
     return [];
   }
-  const strokePaths = doc.querySelector('[id^="kvg:StrokePaths"]');
-  const root = strokePaths && strokePaths.firstElementChild;
-  if (!root) return [];
-  const parts = [...root.children]
-    .filter((node) => node.tagName === 'g' && node.getAttribute('kvg:element'))
-    .map((node) => node.getAttribute('kvg:element'));
+  const parts = kanjiComponentGroups(kanjiCompositionRoot(doc)).map((node) => node.getAttribute('kvg:element'));
   return parts.length >= 2 ? parts : [];
+}
+
+// Categorical palette for tinting each top-level component's strokes (see
+// colorizeKanjiComponents) — index-matched to parseKanjiComposition's part
+// order, so the glyph and the なりたち text hint below always agree on which
+// color means which component. Deliberately away from --correct/--incorrect
+// (red/green — a component isn't right or wrong) and --accent-ink (reserved
+// for "nothing to decompose" kanji, which keep the plain single-color
+// glyph). 4 colors comfortably covers real data: checked against every grade
+// 1-9 kanji, 2-part decompositions are 76% of the set, 3-part 3%, 4-part
+// 0.4% — the two rarer 5/6-part outliers just cycle the palette.
+const KANJI_PART_COLORS = ['var(--kanji-part-1)', 'var(--kanji-part-2)', 'var(--kanji-part-3)', 'var(--kanji-part-4)'];
+
+// Tints each top-level component's strokes a distinct color, layered on top
+// of animateStrokeOrder's existing draw-in timing rather than replacing it —
+// color carries "which component", the animation's timing carries "which
+// order" (see the design note above renderKanjiStrokeOrder). Atomic/1-part
+// kanji are left with the single accent-ink color already set by the
+// text-replace in renderKanjiStrokeOrder. Must run before addStrokeTraceDots
+// (below), which reads each path's resulting stroke color for its own dot.
+function colorizeKanjiComponents(svg) {
+  const groups = kanjiComponentGroups(kanjiCompositionRoot(svg));
+  if (groups.length < 2) return;
+  groups.forEach((group, i) => {
+    const color = KANJI_PART_COLORS[i % KANJI_PART_COLORS.length];
+    group.querySelectorAll('path').forEach((path) => { path.style.stroke = color; });
+  });
+}
+
+// A dot that travels along each stroke's own path as it draws, then
+// disappears (see animateStrokeOrder) — a traveling pen-tip showing where
+// the stroke is being drawn *right now*, not a persistent marker. An earlier
+// version left a static dot at each stroke's start point and kept it on
+// screen permanently, meant to keep order legible after the animation
+// finished; that fought the actual ask (a moving dot that disappears, the
+// convention seen in other stroke-order tools) and, on reflection, was
+// solving a problem this app already has a cheap answer to — the glyph is
+// click-to-replay, so "what was the order again" is one click away, not
+// something that needs a permanent on-screen trace.
+//
+// Positioned with CSS offset-path (an SVG <path>'s `d` string is also valid
+// CSS `path()` syntax) rather than manually sampling getPointAtLength()
+// every frame — the kvg-stroke-trace keyframe animation (style.css) drives
+// offset-distance from 0% to 100% itself; this only sets up the path to
+// travel along and its color. Resting state (invisible, at the path's start)
+// comes from the animation's own 0% keyframe plus animation-fill-mode: both
+// in animateStrokeOrder, not from inline styles here.
+//
+// Colored to match whatever colorizeKanjiComponents set on that path (or the
+// plain accent-ink default), read off the path rather than recomputed, so
+// dot and stroke color can never disagree. `paths` is passed in (not
+// re-queried) so the returned array is guaranteed index-aligned with it —
+// animateStrokeOrder relies on that alignment on every replay.
+function addStrokeTraceDots(svg, paths) {
+  // Without offset-path support every dot would sit at the glyph origin and
+  // just flash there, so skip them (the strokes still animate). Any dots from
+  // an earlier call are removed first so a repeat call can't stack them.
+  svg.querySelectorAll('.kvg-stroke-dot').forEach((d) => d.remove());
+  if (!(window.CSS && CSS.supports('offset-path', 'path("M0 0")'))) return [];
+  const svgNS = 'http://www.w3.org/2000/svg';
+  return [...paths].map((path) => {
+    const dot = document.createElementNS(svgNS, 'circle');
+    dot.setAttribute('class', 'kvg-stroke-dot');
+    // Larger than half the 4.5-wide stroke it travels along, with a
+    // --card-bg ring around it: without both, the dot is indistinguishable
+    // from the stroke itself, which is the same color and comparable width
+    // (verified by screenshot — a same-size, same-color dot was invisible).
+    dot.setAttribute('r', '3.5');
+    dot.style.fill = path.style.stroke || 'var(--accent-ink)';
+    dot.style.stroke = 'var(--card-bg)';
+    dot.style.strokeWidth = '1.3';
+    dot.style.offsetPath = `path("${path.getAttribute('d')}")`;
+    // Appended as a sibling of its own path (not svg.appendChild) so it
+    // shares that path's exact transform context — several KanjiVG groups
+    // carry their own transform="...", and both getAttribute('d') and
+    // offset-path are interpreted in that same local coordinate system, not
+    // the outer <svg>'s.
+    path.parentNode.appendChild(dot);
+    return dot;
+  });
 }
 
 // Kanji-mode-only, and shown up front rather than gated on answering: unlike
@@ -1165,7 +1341,14 @@ async function renderKanjiComposition(char, myGen) {
   if (renderGen !== myGen || !SettingsManager.get('showComposition')) return;
   const parts = parseKanjiComposition(svgText);
   if (parts.length === 0) return;
-  el.quizComposition.textContent = parts.join(' + ');
+  // Same KANJI_PART_COLORS, same index — this line is the legend for the
+  // colors colorizeKanjiComponents just applied to the glyph's own strokes.
+  // The "+" separators are deliberately outside any colored span (plain
+  // .quiz-composition color), mirroring how .reading-sep de-emphasizes a
+  // separator against the content on either side of it.
+  el.quizComposition.innerHTML = parts
+    .map((part, i) => `<span style="color:${KANJI_PART_COLORS[i % KANJI_PART_COLORS.length]}">${escapeHtml(part)}</span>`)
+    .join('<span class="composition-sep"> + </span>');
   el.quizComposition.classList.remove('hidden');
 }
 
@@ -1179,7 +1362,8 @@ function renderQuestion() {
   // Flagged in review mode: the pool spans grades there, so without this a
   // grade-5 kanji surfacing mid-round just looks like a bug.
   const counter = `${state.index + 1} / ${state.questions.length}`;
-  el.quizProgress.textContent = state.isLearn ? `まなぶ ${counter}`
+  el.quizProgress.textContent = state.isLookup ? `けんさく ${counter}`
+    : state.isLearn ? `まなぶ ${counter}`
     : state.isReview ? `ふくしゅう ${counter}`
     : counter;
   el.quizKanji.classList.toggle('is-word', state.mode === 'word');
@@ -1238,11 +1422,15 @@ function renderQuestion() {
   // below re-populates them right away via renderExamples.
   el.quizExamples.innerHTML = '';
   el.quizExamples.classList.add('hidden');
+  renderUsage(q);
 
   if (state.isLearn) {
     // Learn mode flow: the answer is shown immediately (no flip step) along
     // with the self-grade buttons — see the design note on LEARN_INSTRUCTION_TEXT.
-    const [instructionMain, instructionSub] = LEARN_INSTRUCTION_TEXT[state.mode] || LEARN_DEFAULT_INSTRUCTION;
+    // A lookup has no self-grade row, so the "grade yourself below" wording
+    // would point at buttons that aren't there.
+    const [instructionMain, instructionSub] = state.isLookup ? ['読み方', 'Readings']
+      : LEARN_INSTRUCTION_TEXT[state.mode] || LEARN_DEFAULT_INSTRUCTION;
     el.quizInstruction.innerHTML = `${instructionMain}<span>${instructionSub}</span>`;
     el.quizOptions.classList.add('hidden');
     el.quizOptions.innerHTML = '';
@@ -1267,7 +1455,10 @@ function renderQuestion() {
       el.quizAnswerReveal.innerHTML = '';
     }
     renderExamples(q);
-    el.quizGradeButtons.classList.remove('hidden');
+    // A lookup is read-only: no self-grade row (nothing to record), just a
+    // "next" button when the search matched more than one kanji.
+    el.quizGradeButtons.classList.toggle('hidden', state.isLookup);
+    el.quizContinue.classList.toggle('hidden', !(state.isLookup && state.questions.length > 1));
   } else {
     el.quizGradeButtons.classList.add('hidden');
     el.quizAnswerReveal.classList.add('hidden');
@@ -1425,6 +1616,24 @@ document.addEventListener('keydown', (e) => {
   // renderQuestion), so 1-4 pick a self-grade straight away instead of an
   // MCQ option — checked before arrow-nav for the same reason
   // awaitingContinue is below.
+  // Typing into the search box must never trigger the home-screen shortcuts
+  // (k/w/s/g/r/n/1-9) below.
+  if (e.target === el.searchInput) {
+    if (e.key === 'Escape') { el.searchInput.value = ''; renderSearchResults(); el.searchInput.blur(); }
+    return;
+  }
+
+  if (state.screen === 'quiz' && state.isLookup) {
+    if (e.key === '0') { el.btnQuit.click(); return; }
+    // Enter/Space on a focused button (Quit, Next, a usage sentence) is that
+    // button's own click — preventDefault below would swallow it.
+    const onButton = (e.key === 'Enter' || e.key === ' ') && document.activeElement?.matches('button, a[href], input, select, textarea, summary, [tabindex]:not([tabindex="-1"])');
+    if (onButton) return;
+    if (e.key === 'ArrowRight' || e.key === 'Enter' || e.key === ' ') { e.preventDefault(); stepLookup(1); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); stepLookup(-1); }
+    return;
+  }
+
   if (state.screen === 'quiz' && state.isLearn) {
     if (e.key === '0') { el.btnQuit.click(); return; }
     const index = Number(e.key) - 1;
@@ -1501,6 +1710,246 @@ document.addEventListener('keydown', (e) => {
     if (e.key === '1') el.btnRetry.click();
     else if (e.key === '2') el.btnHome.click();
   }
+});
+
+// ---- Search ---------------------------------------------------------------
+// Looks a kanji up across every grade file (1-9) and opens it as a Learn-style
+// card (all readings, meaning, example words, stroke order). The index is
+// fetched lazily on first use and kept for the page's lifetime; the files are
+// already in the service worker's precache, so this works offline too.
+let kanjiIndexPromise = null;
+const SEARCH_MAX_RESULTS = 30;
+
+function loadKanjiIndex() {
+  if (!kanjiIndexPromise) {
+    const grades = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+    kanjiIndexPromise = Promise.all(grades.map((g) => loadData('kanji', g)))
+      .then((lists) => lists.flat())
+      .catch((err) => { kanjiIndexPromise = null; throw err; });
+  }
+  return kanjiIndexPromise;
+}
+
+// Katakana -> hiragana and drop the okurigana dot, so "ガク", "がく" and
+// "まな.ぶ" / "まなぶ" are all comparable (same folding idea as readingKey()).
+function foldSearchText(text) {
+  return text.toLowerCase().replace(/[\u30A1-\u30F6]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60)).replace(/\./g, '');
+}
+
+// kanji -> entry, built once per index (searchKanji runs on every keystroke).
+const kanjiCharMaps = new WeakMap();
+function kanjiCharMap(index) {
+  if (!kanjiCharMaps.has(index)) kanjiCharMaps.set(index, new Map(index.map((e) => [e.kanji, e])));
+  return kanjiCharMaps.get(index);
+}
+
+// Kanji characters typed in the query come first, in typed order (exact
+// matches); otherwise fall back to reading, then meaning, substring matches.
+function searchKanji(index, rawQuery) {
+  const query = rawQuery.trim();
+  if (!query) return { exact: false, items: [], missing: [] };
+  const byChar = kanjiCharMap(index);
+  const typed = [...new Set([...query].filter((c) => KANJI_CHAR_RE.test(c)))];
+  const chars = typed.filter((c) => byChar.has(c));
+  if (chars.length > 0) {
+    // Kanji typed but outside grades 1-9 are reported rather than dropped.
+    return { exact: true, items: chars.map((c) => byChar.get(c)), missing: typed.filter((c) => !byChar.has(c)) };
+  }
+
+  const folded = foldSearchText(query);
+  const lower = query.toLowerCase();
+  // Needs at least one real kana: '.', whitespace or ー alone fold to '' and
+  // would otherwise prefix-match every kanji.
+  const isKana = /^[\u3040-\u30FF.\s]+$/.test(query) && folded.replace(/\s/g, '') !== '';
+  const items = index.filter((e) => isKana
+    ? e.readings.some((r) => foldSearchText(r).startsWith(folded.replace(/\s/g, '')))
+    : (e.meaning || '').toLowerCase().includes(lower));
+  // Whole-reading matches (がく) before longer ones that merely start with it
+  // (がくもん); Array.sort is stable, so grade order is kept within each.
+  const whole = (e) => e.readings.some((r) => foldSearchText(coreReading(r)) === folded.replace(/\s/g, ''));
+  if (isKana) items.sort((a, b) => Number(whole(b)) - Number(whole(a)));
+  return { exact: false, items: items.slice(0, SEARCH_MAX_RESULTS), missing: [] };
+}
+
+let searchGen = 0;
+let latestSearch = Promise.resolve();
+function renderSearchResults() {
+  return (latestSearch = runSearch());
+}
+async function runSearch() {
+  const gen = ++searchGen;
+  const query = el.searchInput.value;
+  // Cleared up front so Enter can never open a previous query's results while
+  // this render is empty, errored or superseded.
+  el.searchResults._items = [];
+  el.searchResults._exact = false;
+  if (!query.trim()) {
+    el.searchResults.classList.add('hidden');
+    el.searchResults.innerHTML = '';
+    return;
+  }
+  let result;
+  try {
+    result = searchKanji(await loadKanjiIndex(), query);
+  } catch (err) {
+    console.error(err);
+    return;
+  }
+  if (gen !== searchGen) return; // a newer keystroke superseded this one
+  el.searchResults.innerHTML = result.items.length === 0
+    ? '<li class="search-empty">見つかりません<span>No kanji found</span></li>'
+    : result.items.map((e, i) =>
+      `<li><button type="button" class="search-result" data-i="${i}">` +
+      `<span class="search-result-kanji">${escapeHtml(e.kanji)}</span>` +
+      `<span class="search-result-reading">${e.readings.map(readingHTML).join('、')}</span>` +
+      `<span class="search-result-meaning">${escapeHtml(e.meaning || '')}</span></button></li>`
+    ).join('');
+  if (result.missing.length > 0 && result.items.length > 0) {
+    el.searchResults.insertAdjacentHTML('beforeend',
+      `<li class="search-empty">${result.missing.map(escapeHtml).join('')} は見つかりません<span>Not in grades 1–9</span></li>`);
+  }
+  el.searchResults.classList.remove('hidden');
+  el.searchResults.querySelectorAll('.search-result').forEach((btn) => {
+    btn.addEventListener('click', () => openLookup([result.items[Number(btn.dataset.i)]]));
+  });
+  el.searchResults._items = result.items;
+  el.searchResults._exact = result.exact;
+}
+
+// 使い方 (usage): a few of the dataset's example sentences that contain the
+// searched kanji, mimicking the 使い方 column of a kanji drill book. Built from
+// the same sentence files sentence mode uses, loaded lazily with the kanji
+// index and reduced to a kanji -> entries map (each sentence is indexed under
+// every kanji character in its target word).
+const USAGE_PER_KANJI = 3;
+// CJK ideographs incl. 々 and the supplementary plane (𠮟 is U+20B9F).
+const KANJI_CHAR_RE = /^[\u4E00-\u9FFF\u3005\u{20000}-\u{2FA1F}]$/u;
+let sentenceIndexPromise = null;
+
+function loadSentenceIndex() {
+  if (!sentenceIndexPromise) {
+    // Grades without sentence data (isGradeAvailable) are skipped rather than
+    // failing the whole index on a 404.
+    const grades = [1, 2, 3, 4, 5, 6, 7, 8, 9].filter((g) => isGradeAvailable(g, 'sentence'));
+    sentenceIndexPromise = Promise.all(grades.map((g) => loadData('sentence', g)))
+      .then((lists) => {
+        const map = new Map();
+        lists.flat().forEach((entry) => {
+          const { kanjiPart } = splitOkurigana(entry.target);
+          // Furigana sits over the whole kanji part, so skip the ~20 targets
+          // with kana inside it (真っ赤, 折り紙): one ruby reading over a
+          // mixed run reads wrong, and plenty of cleaner sentences exist.
+          if (entry.sentence.indexOf(entry.target) === -1 || ![...kanjiPart].every((ch) => KANJI_CHAR_RE.test(ch))) return;
+          new Set(kanjiPart).forEach((ch) => {
+            if (!map.has(ch)) map.set(ch, []);
+            map.get(ch).push(entry);
+          });
+        });
+        return map;
+      })
+      .catch((err) => { sentenceIndexPromise = null; throw err; });
+  }
+  return sentenceIndexPromise;
+}
+
+// At most one sentence per distinct target word (so 3 slots show 3 different
+// usages, not three 一つ sentences). Ranked by the grade the sentence comes
+// from (lower grade = more common vocabulary: 一つ before 一斗), then the
+// shortest kanji part (the kanji on its own or in a short word illustrates
+// it best), then the shortest sentence. Deterministic, so reopening a card
+// shows the same ones.
+function pickUsage(map, kanji) {
+  const byTarget = new Map();
+  (map.get(kanji) || []).forEach((entry) => {
+    const best = byTarget.get(entry.target);
+    if (!best || entry.sentence.length < best.sentence.length) byTarget.set(entry.target, entry);
+  });
+  return [...byTarget.values()]
+    .sort((a, b) => a.sourceGrade - b.sourceGrade
+      || splitOkurigana(a.target).kanjiPart.length - splitOkurigana(b.target).kanjiPart.length
+      || a.sentence.length - b.sentence.length)
+    .slice(0, USAGE_PER_KANJI)
+    .map(({ sentence, target, readings, translation }) => ({ sentence, target, reading: readings[0], translation }));
+}
+
+// Only lookup cards carry `usage` (see openLookup); every other session's
+// cards have none, so this clears and hides the panel for them.
+function renderUsage(q) {
+  const usage = state.isLookup && Array.isArray(q.usage) ? q.usage : [];
+  el.quizUsage.innerHTML = '';
+  el.quizUsage.classList.add('hidden');
+  if (usage.length === 0) return;
+  const rows = usage.map((u) => {
+    const { kanjiPart } = splitOkurigana(u.target);
+    const html = highlightTarget(u.sentence, u.target, furiganaHTML(kanjiPart, u.reading));
+    return `<li><button type="button" class="ex-sentence ex-usage" aria-label="例文を読み上げる Play example sentence">${html}</button>` +
+      `<span class="ex-gloss">${escapeHtml(u.translation || '')}</span></li>`;
+  }).join('');
+  el.quizUsage.innerHTML = `<div class="quiz-examples-label">つかいかた<span>Usage</span></div><ul>${rows}</ul>`;
+  el.quizUsage.classList.remove('hidden');
+  el.quizUsage.classList.toggle('has-audio', AudioPlayer.isSupported());
+  el.quizUsage.querySelectorAll('.ex-sentence').forEach((btn, i) => {
+    btn.addEventListener('click', () => AudioPlayer.speak(usage[i].sentence));
+  });
+}
+
+let lookupGen = 0;
+async function openLookup(entries) {
+  // The sentence index is fetched on first use; a failure just means the card
+  // opens without a usage section rather than not opening at all. lookupGen
+  // drops a superseded open (a second tap while the first was still loading).
+  const gen = ++lookupGen;
+  let usageMap = null;
+  try {
+    usageMap = await loadSentenceIndex();
+  } catch (err) {
+    console.error(err);
+  }
+  if (gen !== lookupGen) return;
+
+  AudioPlayer.stop();
+  // The search input keeps focus once its screen is hidden, and the global key
+  // handler ignores keys aimed at it — drop focus so ←/→/0 work on the card.
+  el.searchInput.blur();
+  state.mode = 'kanji';
+  state.grade = null;
+  state.isReview = false;
+  state.isLearn = true;
+  state.isLookup = true;
+  state.pickPool = null;
+  state.itemList = entries;
+  state.questions = entries.map((entry) => ({
+    ...buildCard(entry, 'kanji'),
+    usage: usageMap ? pickUsage(usageMap, entry.kanji) : [],
+  }));
+  state.index = 0;
+  showScreen('quiz');
+  renderQuestion();
+}
+
+function stepLookup(delta) {
+  const n = state.questions.length;
+  if (!state.isLookup || n < 2) return;
+  state.index = (state.index + delta + n) % n;
+  renderQuestion();
+}
+
+el.searchInput.addEventListener('input', renderSearchResults);
+el.searchForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  // Wait for the newest search, not just this call's: a superseded render
+  // returns early and leaves the results empty.
+  let gen;
+  do {
+    gen = searchGen;
+    await renderSearchResults();
+    await latestSearch;
+  } while (gen + 1 !== searchGen);
+  // Enter opens the match straight away: every kanji typed (as a deck), or the
+  // top hit of a reading/meaning search.
+  const items = el.searchResults._items || [];
+  if (items.length === 0) return;
+  openLookup(el.searchResults._exact ? items : [items[0]]);
 });
 
 function escapeHtml(s) {
