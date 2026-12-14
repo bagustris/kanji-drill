@@ -1,4 +1,6 @@
-const CACHE_VERSION = 'kanji-drill-v55';
+const CACHE_VERSION = 'kanji-drill-v56';
+// Every app on this origin shares CacheStorage: only ever delete our own caches.
+const CACHE_PREFIX = 'kanji-drill-';
 
 const CORE_ASSETS = [
   '.',
@@ -63,7 +65,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((key) => key !== CACHE_VERSION).map((key) => caches.delete(key)))
+      Promise.all(keys.filter((key) => key.startsWith(CACHE_PREFIX) && key !== CACHE_VERSION).map((key) => caches.delete(key)))
     )
   );
   self.clients.claim();
