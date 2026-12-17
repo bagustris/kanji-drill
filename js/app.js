@@ -582,10 +582,10 @@ function furiganaHTML(kanjiPart, reading) {
 // okurigana (kana not carried by the kanji itself) begins.
 function readingHTML(reading) {
   const dot = reading.indexOf('.');
-  if (dot === -1) return reading;
+  if (dot === -1) return escapeHtml(reading);
   const core = reading.slice(0, dot);
   const okurigana = reading.slice(dot + 1);
-  return `${core}<span class="okurigana">${okurigana}</span>`;
+  return `${escapeHtml(core)}<span class="okurigana">${escapeHtml(okurigana)}</span>`;
 }
 
 // The part of a reading before the okurigana dot, e.g. "まな.ぶ" -> "まな".
