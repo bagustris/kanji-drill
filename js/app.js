@@ -588,6 +588,17 @@ function readingHTML(reading) {
   return `${escapeHtml(core)}<span class="okurigana">${escapeHtml(okurigana)}</span>`;
 }
 
+// DOM-node twin of readingHTML(): same structure (core text + styled okurigana
+// span), for callers that must not go through innerHTML.
+function readingNodes(reading) {
+  const dot = reading.indexOf('.');
+  if (dot === -1) return [reading];
+  const okurigana = document.createElement('span');
+  okurigana.className = 'okurigana';
+  okurigana.textContent = reading.slice(dot + 1);
+  return [reading.slice(0, dot), okurigana];
+}
+
 // The part of a reading before the okurigana dot, e.g. "まな.ぶ" -> "まな".
 // In sentence mode the trailing okurigana is already written out as plain
 // kana in the sentence itself (it's not being quizzed, only the kanji's
@@ -1618,13 +1629,18 @@ function renderQuestion() {
       : INSTRUCTION_TEXT[state.mode] || DEFAULT_INSTRUCTION;
     el.quizInstruction.innerHTML = `${instructionMain}<span>${instructionSub}</span>`;
     el.quizOptions.classList.toggle('is-reverse', isReverse);
-    el.quizOptions.innerHTML = '';
+    el.quizOptions.textContent = '';
     q.options.forEach((option, i) => {
       const btn = document.createElement('button');
       btn.className = 'option-btn';
-      // In reverse mode the options are kanji; readingHTML leaves a dot-free
-      // kanji untouched, so it's safe to route both through it.
-      btn.innerHTML = `<span class="key-badge key-badge-corner">${i + 1}</span>${readingHTML(displayReading(q, option))}`;
+      const badge = document.createElement('span');
+      badge.className = 'key-badge key-badge-corner';
+      badge.textContent = String(i + 1);
+      // In reverse mode the options are kanji; readingNodes leaves a dot-free
+      // kanji as plain text, so it's safe to route both through it. Built from
+      // DOM nodes (same output as readingHTML) so option text is never parsed
+      // as markup.
+      btn.append(badge, ...readingNodes(displayReading(q, option)));
       btn.dataset.reading = option;
       btn.addEventListener('click', () => handleAnswer(option, btn));
       el.quizOptions.appendChild(btn);
