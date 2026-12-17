@@ -989,9 +989,15 @@ let readingTypesPromise = null;
 function loadReadingTypes() {
   if (!readingTypesPromise) {
     // Not cached on failure, so the next loadData() retries instead of leaving
-    // kanji mode untyped for the whole session.
-    readingTypesPromise = fetch('data/reading-types.json')
-      .then((res) => { if (!res.ok) throw new Error('reading-types'); return res.json(); })
+    // kanji mode untyped for the whole session. Bounded by a timeout so a
+    // stalled request can't hold up starting a round; any failure (HTTP error,
+    // bad JSON, JSON null, timeout) just means untyped questions.
+    const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 5000));
+    readingTypesPromise = Promise.race([
+      fetch('data/reading-types.json').then((res) => { if (!res.ok) throw new Error('reading-types'); return res.json(); }),
+      timeout,
+    ])
+      .then((data) => { if (!data || typeof data !== 'object') throw new Error('reading-types'); return data; })
       .catch(() => { readingTypesPromise = null; return {}; });
   }
   return readingTypesPromise;
@@ -1529,7 +1535,7 @@ function renderQuestion() {
     renderKanjiPrompt(q.text, renderGen);
     renderKanjiComposition(q.text, renderGen);
     if (q.context) {
-      el.quizContext.innerHTML = highlightTarget(q.context.word, q.text);
+      el.quizContext.innerHTML = highlightTarget(escapeHtml(q.context.word), escapeHtml(q.text));
       el.quizContext.classList.remove('hidden');
     }
   } else if (splitOkurigana(q.text).okurigana) {
@@ -2222,6 +2228,7 @@ function handleAnswer(selected, btnEl) {
   const readText = state.mode === 'sentence' ? q.sentence
     : state.mode === 'reverse' ? q.reading
     : state.mode === 'word' ? wordFullReading(q)
+    : q.context ? q.context.reading
     : q.correctReading;
 
   if (SettingsManager.get('autoAdvance')) {
@@ -2289,7 +2296,7 @@ function summaryRowHTML(q) {
   // Word mode's correctReading is only the quizzed kanji-part core (see
   // wordCoreReading()) — the summary should still show the whole reading.
   const reading = state.mode === 'word' ? wordDisplayReading(q) : displayReading(q, q.correctReading);
-  const shown = q.context ? `${display}<small>（${q.context.word}）</small>` : display;
+  const shown = q.context ? `${display}<small>（${escapeHtml(q.context.word)}）</small>` : display;
   return `<span>${shown}</span><span class="missed-item-meaning">${q.meaning}</span><span>${readingHTML(reading)}</span>`;
 }
 
