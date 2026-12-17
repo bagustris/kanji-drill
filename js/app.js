@@ -710,8 +710,8 @@ function primaryReading(target) {
 // --- Kanji mode questions -------------------------------------------------
 // Mimics a Japanese elementary 漢字ドリル. A bare kanji is never asked "how is
 // it read?" — that has several right answers (虫 むし / ちゅう). Instead:
-//   * bare question: the prompt carries a 音 or 訓 label and only readings of
-//     that type are offered (虫 訓 -> むし, 虫 音 -> チュウ);
+//   * bare question: no label (as in the book); only readings of the asked
+//     type are offered, on'yomi in katakana (虫 -> むし, 校 -> コウ);
 //   * context question: a word using the kanji is shown with the kanji
 //     highlighted, and the answer is that kanji's reading in that word.
 
@@ -988,9 +988,11 @@ function fetchGradeFile(mode, grade) {
 let readingTypesPromise = null;
 function loadReadingTypes() {
   if (!readingTypesPromise) {
+    // Not cached on failure, so the next loadData() retries instead of leaving
+    // kanji mode untyped for the whole session.
     readingTypesPromise = fetch('data/reading-types.json')
-      .then((res) => (res.ok ? res.json() : {}))
-      .catch(() => ({}));
+      .then((res) => { if (!res.ok) throw new Error('reading-types'); return res.json(); })
+      .catch(() => { readingTypesPromise = null; return {}; });
   }
   return readingTypesPromise;
 }
