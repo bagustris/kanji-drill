@@ -131,6 +131,14 @@ and `selection.maxCandidates` matter more than they look — see README's
 "Known bug fixed: distractor diversity collapse" for why `maxCandidates`
 must exceed the largest real data pool (~560 candidates at grade 9).
 
+Kanji mode (`buildKanjiQuestion()` in `app.js`) never asks "how is this bare
+kanji read?": it asks a bare question (taught readings only,
+options filtered by `question.readingType` using `data/reading-types.json`) or
+a context question (example word, kanji highlighted). `question.otherReadings`
+keeps the target's own readings out of a bare question's distractors; context
+questions deliberately use them. Reverse/Learn still use `primaryReading()`.
+Re-run `scripts/build-reading-types.py` when the submodule's grade files change.
+
 Both engines follow the same extension recipe: add a new strategy module,
 add its `<script>` tag before `js/app.js`, point the relevant `Config.js` at
 it — no changes needed to `QuestionSelector.js` / `DistractorGenerator.js`

@@ -1514,3 +1514,7 @@ html, body {
 .ex-usage { line-height: 2; }
 .ex-usage rt { font-size: 0.5em; color: var(--accent-ink); }
 .ex-usage .quiz-target-kanji { color: var(--accent-ink); font-weight: bold; }
+
+/* Kanji-mode context question: the example word with the kanji highlighted. */
+.quiz-context { font-size: 2.2rem; margin: 0 0 1rem; }
+.quiz-context.hidden { display: none; }

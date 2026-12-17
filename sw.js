@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'kanji-drill-v56';
+const CACHE_VERSION = 'kanji-drill-v57';
 // Every app on this origin shares CacheStorage: only ever delete our own caches.
 const CACHE_PREFIX = 'kanji-drill-';
 
@@ -26,6 +26,7 @@ const CORE_ASSETS = [
   'js/learning/distractors/DistractorConfig.js',
   'js/learning/distractors/DistractorGenerator.js',
   'js/app.js',
+  'data/reading-types.json',
   'vendor/kanji-data/kanji/kyoiku-grade1.json',
   'vendor/kanji-data/kanji/kyoiku-grade2.json',
   'vendor/kanji-data/kanji/kyoiku-grade3.json',

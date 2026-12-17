@@ -545,6 +545,37 @@ module the selector or quiz can call into:
   mode to study next based on overall progress, sitting above
   `QuestionSelector` rather than replacing it.
 
+## Which reading kanji mode quizzes
+
+Modeled on a Japanese elementary 漢字ドリル, where a page teaches one or two
+readings of a kanji and shows each in a usage word (太: ふとい/ふとる). A bare
+kanji is never asked "how is it read?" — 虫 has two right answers. Kanji mode
+(`buildKanjiQuestion()` in `js/app.js`) mixes two question kinds:
+
+- **Bare question.** No label, as in the book: only readings of the asked
+  type are offered, and on'yomi are written in katakana, kun'yomi in hiragana
+  (虫 → むし, 校 → コウ). Only the *taught* readings are
+  asked: the primary reading plus any reading sharing its stem
+  (`taughtReadings()`: 太 ふと.い/ふと.る, 黒 くろ.い/くろ, 色 いろ, 虫 むし,
+  本 ほん), as on a drill-book page. Other readings (虫 ちゅう, 本 もと) are
+  met in words, the way the book's 「読み方が新しいかん字」 section introduces
+  空 から or 足 たりる in a usage word, and shown on reveal / in Learn mode.
+- **Context question.** An example word with the kanji highlighted (昆虫);
+  the answer is that kanji's reading inside the word. The slice is found by
+  anchoring each reading to the kanji's position in the word
+  (`contextExamples()`); words whose reading changes (rendaku, gemination) or
+  where the slice is ambiguous are skipped. Options are okurigana-free cores:
+  the kanji's own other readings first (contrast is the point), then
+  similar-sounding readings from the generator. Offered whenever a kanji has a
+  usable example (a word asking a reading outside the taught stem waits until
+  the kanji has been answered correctly once) (about 1,000 of grades 1–6, ~220 of grades 7–9).
+
+音/訓 tags come from `data/reading-types.json`, generated from the
+submodule's `kanji_metadata.json` by `scripts/build-reading-types.py` (re-run
+it after updating the submodule). Reverse and Learn modes still use
+`primaryReading()` (first-listed reading, `PRIMARY_READING_OVERRIDE`). Progress
+is per kanji, not per reading, so existing schedules carry over unchanged.
+
 ## Adaptive Distractor Generation
 
 Multiple-choice wrong answers are no longer a random pick from the grade's
@@ -587,7 +618,9 @@ return distractors → buildQuestion() shuffles them in with the correct answer
   and the only file in this module that touches `ProgressManager` (mirroring
   `QuestionSelector`'s role in the question-selection engine above). Every
   reading belonging to every *other* item in the current grade/mode pool is
-  a candidate (except the correct answer itself), tagged with its source
+  a candidate (except the correct answer itself and, in kanji mode, the
+  target kanji's other valid readings — e.g. 本 もと — which would mark a
+  correct reader wrong), tagged with its source
   item's metadata plus how many times this learner has actually picked that
   reading wrong for this exact question before
   (`ProgressManager.getConfusions(question.id)`, `{}` when `question.id`
