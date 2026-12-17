@@ -195,6 +195,24 @@ test('DistractorGenerator.generate: works with any conforming strategy', () => {
   assert.ok(!distractors.includes(question.reading));
 });
 
+test('DistractorGenerator.generate: otherReadings of the target are never offered as distractors', () => {
+  const itemList = buildItemList();
+  const question = questionFor(itemList, '雨');
+  const base = DistractorGenerator.generate(question, itemList);
+  assert.ok(base.length > 0);
+  const after = DistractorGenerator.generate({ ...question, otherReadings: [base[0]] }, itemList);
+  assert.ok(!after.includes(base[0]), 'an otherReading must not be offered');
+  assert.equal(after.length, base.length);
+});
+
+test('DistractorGenerator.generate: readingType restricts distractors to that type', () => {
+  const itemList = buildItemList().map((e) => ({ ...e, readingTypes: { [e.readings[0]]: e.kanji === '一' || e.kanji === '右' ? 'o' : 'k' } }));
+  const question = { ...questionFor(itemList, '雨'), readingType: 'kun' };
+  const distractors = DistractorGenerator.generate(question, itemList);
+  assert.ok(distractors.length > 0);
+  assert.ok(!distractors.includes('いち') && !distractors.includes('みぎ'), 'on-type readings must be filtered out');
+});
+
 test('DistractorGenerator.generate: rejects a strategy that does not conform to DistractorStrategy', () => {
   const itemList = buildItemList();
   const question = questionFor(itemList, '雨');
