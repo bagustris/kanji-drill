@@ -2229,22 +2229,24 @@ function gradeCard(quality) {
 // each with its primary reading and gloss, so 待 is seen next to 持. A neighbour
 // is shown if this learner has already answered it correctly, or if the wrong
 // option they just picked is one of its readings (the confusion in action,
-// listed first and flagged). Built with DOM nodes, not innerHTML.
+// listed first and flagged, grade-capped). Follows the showExamples setting.
+// Returns whether it rendered. Built with DOM nodes, not innerHTML.
 function renderSimilar(q, selected, isCorrect) {
   el.quizSimilar.textContent = '';
   el.quizSimilar.classList.add('hidden');
-  if (state.mode !== 'kanji' || state.isLearn || q.context) return;
+  if (state.mode !== 'kanji' || state.isLearn || q.context || !SettingsManager.get('showExamples')) return false;
   const neighbours = Array.isArray(similarKanji[q.text]) ? similarKanji[q.text] : [];
   const picked = isCorrect ? null : matchKey(coreReading(selected));
   const shown = [];
   neighbours.forEach(([kanji, grade, reading, gloss, cores]) => {
-    const confused = picked !== null && cores.some((c) => matchKey(c) === picked);
+    // Grade-capped: a younger learner isn't shown a junior-high look-alike.
+    const confused = picked !== null && grade <= q.sourceGrade && cores.some((c) => matchKey(c) === picked);
     const seen = ProgressManager.getCorrectCount(ProgressManager.getQuestionId('kanji', grade, kanji)) > 0;
     if (confused || seen) shown.push({ kanji, reading, gloss, confused });
   });
   shown.sort((a, b) => b.confused - a.confused);
   const rows = shown.slice(0, 2);
-  if (rows.length === 0) return;
+  if (rows.length === 0) return false;
 
   const label = document.createElement('div');
   label.className = 'quiz-examples-label';
@@ -2269,6 +2271,7 @@ function renderSimilar(q, selected, isCorrect) {
   });
   el.quizSimilar.append(label, list);
   el.quizSimilar.classList.remove('hidden');
+  return true;
 }
 
 function handleAnswer(selected, btnEl) {
@@ -2293,7 +2296,7 @@ function handleAnswer(selected, btnEl) {
   // word mode reveals an example sentence that uses this word, reinforcing
   // the reading the way a drill book's 熟語/例文 list does.
   renderExamples(q);
-  renderSimilar(q, selected, isCorrect);
+  const similarShown = renderSimilar(q, selected, isCorrect);
 
   // q.sourceGrade, not state.grade — in review mode state.grade is null and
   // each question belongs to its own grade's progress record.
@@ -2327,7 +2330,7 @@ function handleAnswer(selected, btnEl) {
     // to EXAMPLES_READ_MS when the example-word list is also on screen, since
     // that needs its own reading time the reading-length formula doesn't know
     // about.
-    const delay = Math.max(advanceDelayMs(readText, isCorrect), hasVisibleExamples(q) ? EXAMPLES_READ_MS : 0);
+    const delay = Math.max(advanceDelayMs(readText, isCorrect), (hasVisibleExamples(q) || similarShown) ? EXAMPLES_READ_MS : 0);
     const willSpeak = !!spokenText && audioEnabled() && AudioPlayer.isSupported();
     if (willSpeak) {
       // With audio on, don't cut the spoken reading off: advance only once BOTH

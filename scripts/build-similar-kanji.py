@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Build data/similar-kanji.json: for each grade 1-9 kanji, up to 3 look-alike
-kanji, ranked by shared components (Jaccard >= 0.4 over the `radicals` column of the
+kanji, ranked by shared components (Jaccard >= 0.5 over the `radicals` column of the
 submodule's kanji_n1..n5.csv; at least 2 shared). Candidates from the same or an
 earlier grade rank first. Each entry is
   [kanji, grade, shownReading, gloss, [allReadingCores]]
@@ -35,7 +35,7 @@ for k, (g, *_rest) in info.items():
         shared = len(mine & rad.get(o, set()))
         if shared < 2: continue
         j = shared / len(mine | rad[o])
-        if j < 0.4: continue
+        if j < 0.5 or (shared < 3 and min(len(mine), len(rad[o])) < 3): continue
         cands.append((0 if og <= g else 1, -j, og, o))
     cands.sort()
     if cands:
