@@ -570,6 +570,15 @@ kanji is never asked "how is it read?" — 虫 has two right answers. Kanji mode
   usable example (a word asking a reading outside the taught stem waits until
   the kanji has been answered correctly once) (about 1,000 of grades 1–6, ~220 of grades 7–9).
 
+**Look-alike kanji.** After answering a bare question, the reveal lists up to
+two look-alikes (待 ↔ 持, 寺, 時) with a primary reading and gloss. They are
+ranked by shared components (`data/similar-kanji.json`, built from the
+submodule's `radicals` column by `scripts/build-similar-kanji.py`). A look-alike
+appears only if the learner has already answered it correctly, or if the wrong
+option they picked is one of its readings (listed first, with a note). Context
+questions and Learn mode don't show it. The component data is noisy for a few
+simple kanji, which is why unseen neighbours stay hidden.
+
 音/訓 tags come from `data/reading-types.json`, generated from the
 submodule's `kanji_metadata.json` by `scripts/build-reading-types.py` (re-run
 it after updating the submodule). Reverse and Learn modes still use

@@ -67,6 +67,7 @@ const el = {
   quizAnswerReveal: document.getElementById('quiz-answer-reveal'),
   quizGradeButtons: document.getElementById('quiz-grade-buttons'),
   quizExamples: document.getElementById('quiz-examples'),
+  quizSimilar: document.getElementById('quiz-similar'),
   quizUsage: document.getElementById('quiz-usage'),
   quizContinue: document.getElementById('quiz-continue'),
   quizLeechBadge: document.getElementById('quiz-leech-badge'),
@@ -1014,8 +1015,24 @@ function loadReadingTypes() {
   return readingTypesPromise;
 }
 
+// Look-alike kanji (data/similar-kanji.json, built by scripts/build-similar-kanji.py):
+// { kanji: [[neighbour, grade, shownReading, gloss, [readingCores]], ...] }.
+// Purely optional and never awaited — shown on the bare-question reveal only, so
+// a slow or failed load just means no look-alike panel.
+let similarKanji = {};
+let similarKanjiRequested = false;
+function loadSimilarKanji() {
+  if (similarKanjiRequested) return;
+  similarKanjiRequested = true;
+  fetch('data/similar-kanji.json')
+    .then((res) => { if (!res.ok) throw new Error('similar-kanji'); return res.json(); })
+    .then((data) => { if (data && typeof data === 'object') similarKanji = data; })
+    .catch(() => { similarKanjiRequested = false; });
+}
+
 async function loadData(mode, grade) {
   const entries = await fetchGradeFile(mode, grade);
+  if (mode === 'kanji') loadSimilarKanji();
   const types = mode === 'kanji' ? await loadReadingTypes() : {};
   return entries.map((entry) => ({
     ...entry,
@@ -1584,6 +1601,8 @@ function renderQuestion() {
   // below re-populates them right away via renderExamples.
   el.quizExamples.innerHTML = '';
   el.quizExamples.classList.add('hidden');
+  el.quizSimilar.textContent = '';
+  el.quizSimilar.classList.add('hidden');
   renderUsage(q);
 
   if (state.isLearn) {
@@ -2205,6 +2224,53 @@ function gradeCard(quality) {
   advanceQuestion();
 }
 
+// Reveal-only "look-alike" panel for a bare-kanji question (kanji mode, not a
+// context-word question): up to two kanji that share components with q.text,
+// each with its primary reading and gloss, so 待 is seen next to 持. A neighbour
+// is shown if this learner has already answered it correctly, or if the wrong
+// option they just picked is one of its readings (the confusion in action,
+// listed first and flagged). Built with DOM nodes, not innerHTML.
+function renderSimilar(q, selected, isCorrect) {
+  el.quizSimilar.textContent = '';
+  el.quizSimilar.classList.add('hidden');
+  if (state.mode !== 'kanji' || state.isLearn || q.context) return;
+  const neighbours = Array.isArray(similarKanji[q.text]) ? similarKanji[q.text] : [];
+  const picked = isCorrect ? null : matchKey(coreReading(selected));
+  const shown = [];
+  neighbours.forEach(([kanji, grade, reading, gloss, cores]) => {
+    const confused = picked !== null && cores.some((c) => matchKey(c) === picked);
+    const seen = ProgressManager.getCorrectCount(ProgressManager.getQuestionId('kanji', grade, kanji)) > 0;
+    if (confused || seen) shown.push({ kanji, reading, gloss, confused });
+  });
+  shown.sort((a, b) => b.confused - a.confused);
+  const rows = shown.slice(0, 2);
+  if (rows.length === 0) return;
+
+  const label = document.createElement('div');
+  label.className = 'quiz-examples-label';
+  label.append('にている漢字');
+  const sub = document.createElement('span');
+  sub.textContent = 'Look-alike kanji';
+  label.append(sub);
+  const list = document.createElement('ul');
+  rows.forEach((r) => {
+    const li = document.createElement('li');
+    const word = document.createElement('span');
+    word.className = 'ex-word';
+    word.textContent = r.kanji;
+    const reading = document.createElement('span');
+    reading.className = 'ex-reading';
+    reading.append(...readingNodes(r.reading));
+    const gloss = document.createElement('span');
+    gloss.className = 'ex-gloss';
+    gloss.textContent = r.confused ? `${r.gloss} — ${displayReading(q, selected)} is its reading` : r.gloss;
+    li.append(word, reading, gloss);
+    list.append(li);
+  });
+  el.quizSimilar.append(label, list);
+  el.quizSimilar.classList.remove('hidden');
+}
+
 function handleAnswer(selected, btnEl) {
   const q = state.questions[state.index];
   const isCorrect = selected === q.correctReading;
@@ -2227,6 +2293,7 @@ function handleAnswer(selected, btnEl) {
   // word mode reveals an example sentence that uses this word, reinforcing
   // the reading the way a drill book's 熟語/例文 list does.
   renderExamples(q);
+  renderSimilar(q, selected, isCorrect);
 
   // q.sourceGrade, not state.grade — in review mode state.grade is null and
   // each question belongs to its own grade's progress record.

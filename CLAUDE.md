@@ -138,6 +138,9 @@ a context question (example word, kanji highlighted). `question.otherReadings`
 keeps the target's own readings out of a bare question's distractors; context
 questions deliberately use them. Reverse/Learn still use `primaryReading()`.
 Re-run `scripts/build-reading-types.py` when the submodule's grade files change.
+The bare question's reveal also shows up to two look-alike kanji (`renderSimilar()`, data from
+`data/similar-kanji.json`, built by `scripts/build-similar-kanji.py` — re-run it too): neighbours the
+learner has answered correctly, or whose reading they just picked wrongly.
 
 Both engines follow the same extension recipe: add a new strategy module,
 add its `<script>` tag before `js/app.js`, point the relevant `Config.js` at
