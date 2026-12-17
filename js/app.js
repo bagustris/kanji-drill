@@ -1514,7 +1514,7 @@ function renderQuestion() {
   // Kanji-mode prompt hint: the example word with the kanji highlighted
   // (context questions only). Cleared for every question.
   el.quizContext.classList.add('hidden');
-  el.quizContext.innerHTML = '';
+  el.quizContext.textContent = '';
   // Reverse prompts a reading (rendered through readingHTML so an okurigana
   // dot becomes the styled span); sentence highlights the target in its
   // sentence; word shows the bare word as-is (the reading, with its
@@ -1535,7 +1535,13 @@ function renderQuestion() {
     renderKanjiPrompt(q.text, renderGen);
     renderKanjiComposition(q.text, renderGen);
     if (q.context) {
-      el.quizContext.innerHTML = highlightTarget(escapeHtml(q.context.word), escapeHtml(q.text));
+      // DOM nodes, not innerHTML: the word comes from data files and needs no markup parsing.
+      const word = q.context.word;
+      const at = word.indexOf(q.text);
+      const hit = document.createElement('span');
+      hit.className = 'quiz-target-kanji';
+      hit.textContent = q.text;
+      el.quizContext.append(word.slice(0, at), hit, word.slice(at + q.text.length));
       el.quizContext.classList.remove('hidden');
     }
   } else if (splitOkurigana(q.text).okurigana) {
