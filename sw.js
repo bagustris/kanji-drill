@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'kanji-drill-v57';
+const CACHE_VERSION = 'kanji-drill-v59';
 // Every app on this origin shares CacheStorage: only ever delete our own caches.
 const CACHE_PREFIX = 'kanji-drill-';
 
@@ -56,9 +56,15 @@ const CORE_ASSETS = [
   'vendor/kanji-data/sentences/kyoiku-sentences9.json',
 ];
 
+// Best-effort: a failed fetch here must not abort the worker install.
+const OPTIONAL_ASSETS = ['data/similar-kanji.json'];
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_VERSION).then((cache) => cache.addAll(CORE_ASSETS))
+    caches.open(CACHE_VERSION).then(async (cache) => {
+      await cache.addAll(CORE_ASSETS);
+      await Promise.all(OPTIONAL_ASSETS.map((url) => cache.add(url).catch(() => {})));
+    })
   );
   self.skipWaiting();
 });
