@@ -396,7 +396,11 @@ function initSettingsPanel() {
     // (options disabled) — toggling the setting on before answering must not
     // reveal them early and give away the reading.
     const answered = state.screen === 'quiz' && el.quizOptions.children[0] && el.quizOptions.children[0].disabled;
-    if (answered) renderExamples(state.questions[state.index]);
+    if (answered) {
+      const q = state.questions[state.index];
+      renderExamples(q);
+      if (state.lastAnswer) renderSimilar(q, state.lastAnswer.selected, state.lastAnswer.isCorrect);
+    }
   });
 
   // Init from the *resolved* default (audioEnabled()), not the raw tri-state
@@ -1603,6 +1607,7 @@ function renderQuestion() {
   el.quizExamples.classList.add('hidden');
   el.quizSimilar.textContent = '';
   el.quizSimilar.classList.add('hidden');
+  state.lastAnswer = null;
   renderUsage(q);
 
   if (state.isLearn) {
@@ -2231,16 +2236,22 @@ function gradeCard(quality) {
 // option they just picked is one of its readings (the confusion in action,
 // listed first and flagged, grade-capped). Follows the showExamples setting.
 // Returns whether it rendered. Built with DOM nodes, not innerHTML.
+function foldFull(reading) {
+  return toHiragana(String(reading).replace(/^-+|-+$/g, ''));
+}
+
 function renderSimilar(q, selected, isCorrect) {
   el.quizSimilar.textContent = '';
   el.quizSimilar.classList.add('hidden');
   if (state.mode !== 'kanji' || state.isLearn || q.context || !SettingsManager.get('showExamples')) return false;
   const neighbours = Array.isArray(similarKanji[q.text]) ? similarKanji[q.text] : [];
-  const picked = isCorrect ? null : matchKey(coreReading(selected));
+  // Complete readings (okurigana kept), kana scripts folded, edge hyphens
+  // stripped on both sides — さ.げる must not match 左's さ.
+  const picked = isCorrect ? null : foldFull(selected);
   const shown = [];
-  neighbours.forEach(([kanji, grade, reading, gloss, cores]) => {
+  neighbours.forEach(([kanji, grade, reading, gloss, readings]) => {
     // Grade-capped: a younger learner isn't shown a junior-high look-alike.
-    const confused = picked !== null && grade <= q.sourceGrade && cores.some((c) => matchKey(c) === picked);
+    const confused = picked !== null && grade <= q.sourceGrade && readings.some((r) => foldFull(r) === picked);
     const seen = ProgressManager.getCorrectCount(ProgressManager.getQuestionId('kanji', grade, kanji)) > 0;
     if (confused || seen) shown.push({ kanji, reading, gloss, confused });
   });
@@ -2296,6 +2307,7 @@ function handleAnswer(selected, btnEl) {
   // word mode reveals an example sentence that uses this word, reinforcing
   // the reading the way a drill book's 熟語/例文 list does.
   renderExamples(q);
+  state.lastAnswer = { selected, isCorrect };
   const similarShown = renderSimilar(q, selected, isCorrect);
 
   // q.sourceGrade, not state.grade — in review mode state.grade is null and

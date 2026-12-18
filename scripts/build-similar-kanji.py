@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Build data/similar-kanji.json: for each grade 1-9 kanji, up to 3 look-alike
+"""Build data/similar-kanji.json: for each grade 1-9 kanji, up to 5 look-alike
 kanji, ranked by shared components (Jaccard >= 0.5 over the `radicals` column of the
 submodule's kanji_n1..n5.csv; at least 2 shared). Candidates from the same or an
 earlier grade rank first. Each entry is
-  [kanji, grade, shownReading, gloss, [allReadingCores]]
+  [kanji, grade, shownReading, gloss, [allReadings]]
 so the app can show it without loading that kanji's grade file. shownReading is
 the first-listed reading (on'yomi in katakana), with the 生/学 overrides.
 Run from the repo root after updating the submodule."""
@@ -16,7 +16,7 @@ for n in range(1, 6):
 types = json.load(open('data/reading-types.json'))
 kata = lambda s: ''.join(chr(ord(c) + 0x60) if 'ぁ' <= c <= 'ゖ' else c for c in s)
 fold = lambda s: ''.join(chr(ord(c) - 0x60) if 'ァ' <= c <= 'ヶ' else c for c in s)
-core = lambda r: fold(r.split('.')[0].strip('-'))
+full = lambda r: fold(r.strip('-'))
 OVERRIDE = {'生': 'せい', '学': 'がく'}
 info = {}
 for g in range(1, 10):
@@ -25,7 +25,7 @@ for g in range(1, 10):
         p = OVERRIDE.get(k, e['readings'][0])
         shown = kata(p) if types[k].get(p) == 'o' else p
         gloss = e['meaning'].split(',')[0].strip()
-        info[k] = (g, shown, gloss, sorted({core(r) for r in e['readings']}))
+        info[k] = (g, shown, gloss, sorted({full(r) for r in e['readings']}))
 out = {}
 for k, (g, *_rest) in info.items():
     mine = rad.get(k, set())
@@ -39,6 +39,6 @@ for k, (g, *_rest) in info.items():
         cands.append((0 if og <= g else 1, -j, og, o))
     cands.sort()
     if cands:
-        out[k] = [[o, info[o][0], info[o][1], info[o][2], info[o][3]] for *_x, o in cands[:3]]
+        out[k] = [[o, info[o][0], info[o][1], info[o][2], info[o][3]] for *_x, o in cands[:5]]
 json.dump(out, open('data/similar-kanji.json', 'w'), ensure_ascii=False, separators=(',', ':'))
 print(len(out), 'kanji with neighbours')
