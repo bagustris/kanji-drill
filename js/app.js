@@ -754,28 +754,6 @@ function displayReading(q, reading) {
   return q.readingType === 'on' ? toKatakana(reading) : reading;
 }
 
-// Example words where exactly one of the kanji's reading cores can be located
-// in the word's reading, anchored by the kanji's position (first: prefix, last:
-// suffix, middle: unique). Words whose reading changes (rendaku 三本 -> ぼん,
-// gemination) simply fail to match and are skipped. Returns the example plus
-// `slice`, the reading of the kanji inside that word.
-function contextExamples(target) {
-  const k = target.kanji;
-  const cores = [...new Set(target.readings.map((r) => toHiragana(coreReading(r)).replace(/^-|-$/g, '')))].filter(Boolean);
-  const out = [];
-  (Array.isArray(target.examples) ? target.examples : []).forEach((ex) => {
-    if (!ex.word || !ex.reading || ex.word.split(k).length !== 2) return;
-    const word = ex.word;
-    const rd = toHiragana(ex.reading);
-    const i = word.indexOf(k);
-    const hits = cores.filter((c) => (i === 0 ? rd.startsWith(c)
-      : i === word.length - 1 ? rd.endsWith(c)
-      : rd.split(c).length === 2));
-    if (hits.length === 1) out.push({ ...ex, slice: hits[0] });
-  });
-  return out;
-}
-
 // A drill-book page teaches one or two readings per kanji, and they are
 // variants of one stem (太: ふとい/ふとる, 黒: くろ/くろい), not "one on'yomi
 // plus one kun'yomi". A bare question therefore asks the primary reading
@@ -798,44 +776,16 @@ function buildKanjiQuestion(target, itemList) {
     frequency: target.frequency,
   };
 
-  // A word asking a reading outside the taught stem (虫 ちゅう in 昆虫) is held
-  // back until the kanji has been answered correctly once — the book's 前に
-  // 出た読み方 comes before its 新しい読み方.
-  const taughtKeys = new Set(taughtReadings(target).map((r) => matchKey(coreReading(r))));
+  // Bare questions only. The book teaches a kanji's first reading on its first
+  // page and further readings on later pages (木 き, later もく), so once the
+  // kanji has been answered correctly the other readings join the pool. Half
+  // of those later questions still revisit the first (taught) reading.
   const learned = ProgressManager.getCorrectCount(base.id) > 0;
-  const contexts = contextExamples(target).filter((c) => learned || taughtKeys.has(matchKey(c.slice)));
-  const useContext = contexts.length > 0 && (!types || Math.random() < 0.5);
-
-  if (useContext) {
-    const ctx = shuffle(contexts)[0];
-    const correct = ctx.slice;
-    const key = (r) => matchKey(coreReading(r));
-    const seen = new Set([key(correct)]);
-    const distractors = [];
-    const add = (r) => {
-      const core = coreReading(r);
-      if (core && !seen.has(key(core)) && distractors.length < OPTIONS_COUNT - 1) { seen.add(key(core)); distractors.push(core); }
-    };
-    // The kanji's own other readings first: the contrast (昆虫 ちゅう, not むし)
-    // is the point of the exercise, and in a word the answer is unambiguous.
-    shuffle(target.readings).slice(0, 2).forEach(add);
-    // Over-ask: stripping okurigana collapses near-homophones (ひと.つ, ひと)
-    // into the correct core, so the default top 3 can leave too few options.
-    const wide = { ...DistractorConfig, selection: { ...DistractorConfig.selection, distractorCount: 12 } };
-    DistractorGenerator.generate({ ...base, reading: correct }, itemList, { config: wide }).forEach(add);
-    return {
-      text: base.text,
-      sourceGrade: target.sourceGrade,
-      meaning: target.meaning,
-      correctReading: correct,
-      options: shuffle([correct, ...distractors]),
-      context: { word: ctx.word, reading: ctx.reading, gloss: ctx.gloss },
-      examples: examplesForReading(target.examples, correct),
-    };
-  }
-
-  // Bare question: one of the taught readings (on'yomi shown in katakana).
-  const correctReading = shuffle(taughtReadings(target))[0];
+  const taught = taughtReadings(target);
+  const taughtKeys = new Set(taught.map((r) => matchKey(coreReading(r))));
+  const later = target.readings.filter((r) => !taughtKeys.has(matchKey(coreReading(r))));
+  const useLater = learned && later.length > 0 && Math.random() < 0.5;
+  const correctReading = shuffle(useLater ? later : taught)[0];
   const readingType = types ? readingTypeOf(target, correctReading) : null;
   const distractors = DistractorGenerator.generate(
     { ...base, reading: correctReading, otherReadings: target.readings, readingType },

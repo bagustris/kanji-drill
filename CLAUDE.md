@@ -132,11 +132,13 @@ and `selection.maxCandidates` matter more than they look — see README's
 must exceed the largest real data pool (~560 candidates at grade 9).
 
 Kanji mode (`buildKanjiQuestion()` in `app.js`) never asks "how is this bare
-kanji read?": it asks a bare question (taught readings only,
-options filtered by `question.readingType` using `data/reading-types.json`) or
-a context question (example word, kanji highlighted). `question.otherReadings`
-keeps the target's own readings out of a bare question's distractors; context
-questions deliberately use them. Reverse/Learn still use `primaryReading()`.
+kanji read?": it only asks bare questions
+(options filtered by `question.readingType` using `data/reading-types.json`).
+Taught readings (`taughtReadings()`: `PRIMARY_READING_OVERRIDE` / first-listed,
+plus its stem) come first; once the kanji has been answered correctly, its
+other readings are asked ~half the time, as the book teaches them on later
+pages. There is no word-in-context question. `question.otherReadings`
+keeps the target's own readings out of a bare question's distractors. Reverse/Learn still use `primaryReading()`.
 Re-run `scripts/build-reading-types.py` when the submodule's grade files change.
 The bare question's reveal also shows up to two look-alike kanji (`renderSimilar()`, data from
 `data/similar-kanji.json`, built by `scripts/build-similar-kanji.py` — re-run it too): neighbours the

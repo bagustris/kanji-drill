@@ -550,25 +550,21 @@ module the selector or quiz can call into:
 Modeled on a Japanese elementary 漢字ドリル, where a page teaches one or two
 readings of a kanji and shows each in a usage word (太: ふとい/ふとる). A bare
 kanji is never asked "how is it read?" — 虫 has two right answers. Kanji mode
-(`buildKanjiQuestion()` in `js/app.js`) mixes two question kinds:
+(`buildKanjiQuestion()` in `js/app.js`) asks a bare question:
 
 - **Bare question.** No label, as in the book: only readings of the asked
   type are offered, and on'yomi are written in katakana, kun'yomi in hiragana
-  (虫 → むし, 校 → コウ). Only the *taught* readings are
-  asked: the primary reading plus any reading sharing its stem
+  (虫 → むし, 校 → コウ). Until the kanji is answered correctly,
+  only the *taught* readings are asked: the primary reading plus any reading sharing its stem
   (`taughtReadings()`: 太 ふと.い/ふと.る, 黒 くろ.い/くろ, 色 いろ, 虫 むし,
-  本 ほん), as on a drill-book page. Other readings (虫 ちゅう, 本 もと) are
-  met in words, the way the book's 「読み方が新しいかん字」 section introduces
-  空 から or 足 たりる in a usage word, and shown on reveal / in Learn mode.
-- **Context question.** An example word with the kanji highlighted (昆虫);
-  the answer is that kanji's reading inside the word. The slice is found by
-  anchoring each reading to the kanji's position in the word
-  (`contextExamples()`); words whose reading changes (rendaku, gemination) or
-  where the slice is ambiguous are skipped. Options are okurigana-free cores:
-  the kanji's own other readings first (contrast is the point), then
-  similar-sounding readings from the generator. Offered whenever a kanji has a
-  usable example (a word asking a reading outside the taught stem waits until
-  the kanji has been answered correctly once) (about 1,000 of grades 1–6, ~220 of grades 7–9).
+  本 ほん), as on a drill-book page. Other readings (虫 ちゅう, 本 もと) join
+  later (below) and are shown on reveal / in Learn mode.
+- **Later readings.** There is no word-in-context question in kanji mode. As
+  in the book, a kanji's first reading is taught first and its other readings
+  on later pages, so once a kanji has been answered correctly its remaining
+  readings (木 もく/ぼく, 日 にち/じつ) are asked as further bare questions —
+  about half of the time; the rest revisit the taught reading. Readings are
+  met in words in word mode.
 
 **Look-alike kanji.** After answering a bare question, the reveal lists up to
 two look-alikes (待 ↔ 持, 寺, 時) with a primary reading and gloss. They are
