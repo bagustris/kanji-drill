@@ -61,7 +61,6 @@ const el = {
   quizKanji: document.getElementById('quiz-kanji'),
   quizMeaning: document.getElementById('quiz-meaning'),
   quizComposition: document.getElementById('quiz-composition'),
-  quizContext: document.getElementById('quiz-context'),
   quizInstruction: document.getElementById('quiz-instruction'),
   quizOptions: document.getElementById('quiz-options'),
   quizAnswerReveal: document.getElementById('quiz-answer-reveal'),
@@ -716,7 +715,17 @@ function examplesForReading(examples, reading) {
 // on reveal and in Learn mode, and are better met inside words (word mode).
 // The data's first reading isn't always the one to teach, so this lists the
 // few justified exceptions.
-const PRIMARY_READING_OVERRIDE = { 生: 'せい', 学: 'がく' };
+// Verified against the 光村 grade-1 かん字 pages (furigana beside each kanji):
+// the data lists some on'yomi first (木 もく, 日 にち, 金 きん) or a different
+// kun (出 だ.す, 入 い.れる), and 先 さき before せん, but the book teaches
+// き, ひ, かね, で.る, はい.る, せん first. The other readings arrive on later
+// pages (木 もく in 木よう日, 土 ど, 先 さき), which is what the "learned"
+// pool in buildKanjiQuestion() models. Must match an entry in the kanji's
+// readings exactly.
+const PRIMARY_READING_OVERRIDE = {
+  生: 'せい', 学: 'がく',
+  木: 'き', 日: 'ひ', 金: 'かね', 出: 'で.る', 入: 'はい.る', 先: 'せん',
+};
 
 function primaryReading(target) {
   const override = PRIMARY_READING_OVERRIDE[target.kanji];
@@ -726,10 +735,8 @@ function primaryReading(target) {
 // --- Kanji mode questions -------------------------------------------------
 // Mimics a Japanese elementary 漢字ドリル. A bare kanji is never asked "how is
 // it read?" — that has several right answers (虫 むし / ちゅう). Instead:
-//   * bare question: no label (as in the book); only readings of the asked
-//     type are offered, on'yomi in katakana (虫 -> むし, 校 -> コウ);
-//   * context question: a word using the kanji is shown with the kanji
-//     highlighted, and the answer is that kanji's reading in that word.
+// it asks a bare question with no label (as in the book); only readings of the
+// asked type are offered, on'yomi in katakana (虫 -> むし, 校 -> コウ).
 
 const toHiragana = (s) => s.replace(/[\u30A1-\u30F6]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60));
 const toKatakana = (s) => s.replace(/[\u3041-\u3096]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 0x60));
@@ -747,39 +754,21 @@ function displayReading(q, reading) {
   return q.readingType === 'on' ? toKatakana(reading) : reading;
 }
 
-// Example words where exactly one of the kanji's reading cores can be located
-// in the word's reading, anchored by the kanji's position (first: prefix, last:
-// suffix, middle: unique). Words whose reading changes (rendaku 三本 -> ぼん,
-// gemination) simply fail to match and are skipped. Returns the example plus
-// `slice`, the reading of the kanji inside that word.
-function contextExamples(target) {
-  const k = target.kanji;
-  const cores = [...new Set(target.readings.map((r) => toHiragana(coreReading(r)).replace(/^-|-$/g, '')))].filter(Boolean);
-  const out = [];
-  (Array.isArray(target.examples) ? target.examples : []).forEach((ex) => {
-    if (!ex.word || !ex.reading || ex.word.split(k).length !== 2) return;
-    const word = ex.word;
-    const rd = toHiragana(ex.reading);
-    const i = word.indexOf(k);
-    const hits = cores.filter((c) => (i === 0 ? rd.startsWith(c)
-      : i === word.length - 1 ? rd.endsWith(c)
-      : rd.split(c).length === 2));
-    if (hits.length === 1) out.push({ ...ex, slice: hits[0] });
-  });
-  return out;
-}
-
 // A drill-book page teaches one or two readings per kanji, and they are
 // variants of one stem (太: ふとい/ふとる, 黒: くろ/くろい), not "one on'yomi
 // plus one kun'yomi". A bare question therefore asks the primary reading
 // (primaryReading(), first-listed + PRIMARY_READING_OVERRIDE) or a reading
-// sharing its stem. Other readings are met in words (context questions) and
-// shown on reveal / in Learn mode.
+// sharing its stem. Other readings join once the kanji has been answered
+// correctly (the book teaches them on later pages) and are shown on reveal /
+// in Learn mode.
 function taughtReadings(target) {
   const primary = primaryReading(target);
   const stem = matchKey(coreReading(primary));
   return target.readings.filter((r) => r === primary || matchKey(coreReading(r)) === stem);
 }
+
+// Reading most recently asked per kanji id, this session only.
+const lastKanjiReading = {};
 
 function buildKanjiQuestion(target, itemList) {
   const types = target.readingTypes;
@@ -791,44 +780,20 @@ function buildKanjiQuestion(target, itemList) {
     frequency: target.frequency,
   };
 
-  // A word asking a reading outside the taught stem (虫 ちゅう in 昆虫) is held
-  // back until the kanji has been answered correctly once — the book's 前に
-  // 出た読み方 comes before its 新しい読み方.
-  const taughtKeys = new Set(taughtReadings(target).map((r) => matchKey(coreReading(r))));
+  // Bare questions only. The book teaches a kanji's first reading on its first
+  // page and further readings on later pages (木 き, later もく), so once the
+  // kanji has been answered correctly the other readings join the pool. Half
+  // of those later questions still revisit the first (taught) reading.
   const learned = ProgressManager.getCorrectCount(base.id) > 0;
-  const contexts = contextExamples(target).filter((c) => learned || taughtKeys.has(matchKey(c.slice)));
-  const useContext = contexts.length > 0 && (!types || Math.random() < 0.5);
-
-  if (useContext) {
-    const ctx = shuffle(contexts)[0];
-    const correct = ctx.slice;
-    const key = (r) => matchKey(coreReading(r));
-    const seen = new Set([key(correct)]);
-    const distractors = [];
-    const add = (r) => {
-      const core = coreReading(r);
-      if (core && !seen.has(key(core)) && distractors.length < OPTIONS_COUNT - 1) { seen.add(key(core)); distractors.push(core); }
-    };
-    // The kanji's own other readings first: the contrast (昆虫 ちゅう, not むし)
-    // is the point of the exercise, and in a word the answer is unambiguous.
-    shuffle(target.readings).slice(0, 2).forEach(add);
-    // Over-ask: stripping okurigana collapses near-homophones (ひと.つ, ひと)
-    // into the correct core, so the default top 3 can leave too few options.
-    const wide = { ...DistractorConfig, selection: { ...DistractorConfig.selection, distractorCount: 12 } };
-    DistractorGenerator.generate({ ...base, reading: correct }, itemList, { config: wide }).forEach(add);
-    return {
-      text: base.text,
-      sourceGrade: target.sourceGrade,
-      meaning: target.meaning,
-      correctReading: correct,
-      options: shuffle([correct, ...distractors]),
-      context: { word: ctx.word, reading: ctx.reading, gloss: ctx.gloss },
-      examples: examplesForReading(target.examples, correct),
-    };
-  }
-
-  // Bare question: one of the taught readings (on'yomi shown in katakana).
-  const correctReading = shuffle(taughtReadings(target))[0];
+  const taught = taughtReadings(target);
+  const taughtKeys = new Set(taught.map((r) => matchKey(coreReading(r))));
+  const later = target.readings.filter((r) => !taughtKeys.has(matchKey(coreReading(r))));
+  const useLater = learned && later.length > 0 && Math.random() < 0.5;
+  const pool = useLater ? later : taught;
+  // Don't repeat the reading just asked for this kanji when there's a choice.
+  const fresh = pool.filter((r) => r !== lastKanjiReading[base.id]);
+  const correctReading = shuffle(fresh.length ? fresh : pool)[0];
+  lastKanjiReading[base.id] = correctReading;
   const readingType = types ? readingTypeOf(target, correctReading) : null;
   const distractors = DistractorGenerator.generate(
     { ...base, reading: correctReading, otherReadings: target.readings, readingType },
@@ -933,12 +898,14 @@ function buildCard(target, mode) {
   // before its on'yomi), not just the one randomly picked for TTS/summary.
   const allReadings = target.readings;
   if (mode === 'kanji') {
+    // The book's reading leads (木 き before もく), matching what Learn speaks.
+    const ordered = [correctReading, ...allReadings.filter((r) => r !== correctReading)];
     return {
       text: itemText(target),
       sourceGrade: target.sourceGrade,
       meaning: target.meaning,
       correctReading,
-      allReadings,
+      allReadings: ordered,
       examples: Array.isArray(target.examples) ? target.examples : [],
     };
   }
@@ -1574,10 +1541,6 @@ function renderQuestion() {
   // clear-then-repopulate shape quiz-examples uses a few lines down.
   el.quizComposition.classList.add('hidden');
   el.quizComposition.textContent = '';
-  // Kanji-mode prompt hint: the example word with the kanji highlighted
-  // (context questions only). Cleared for every question.
-  el.quizContext.classList.add('hidden');
-  el.quizContext.textContent = '';
   // Reverse prompts a reading (rendered through readingHTML so an okurigana
   // dot becomes the styled span); sentence highlights the target in its
   // sentence; word shows the bare word as-is (the reading, with its
@@ -1597,16 +1560,6 @@ function renderQuestion() {
   } else if (state.mode === 'kanji') {
     renderKanjiPrompt(q.text, renderGen);
     renderKanjiComposition(q.text, renderGen);
-    if (q.context) {
-      // DOM nodes, not innerHTML: the word comes from data files and needs no markup parsing.
-      const word = q.context.word;
-      const at = word.indexOf(q.text);
-      const hit = document.createElement('span');
-      hit.className = 'quiz-target-kanji';
-      hit.textContent = q.text;
-      el.quizContext.append(word.slice(0, at), hit, word.slice(at + q.text.length));
-      el.quizContext.classList.remove('hidden');
-    }
   } else if (splitOkurigana(q.text).okurigana) {
     // An inflected word (早める) shows its own okurigana directly here, the
     // same way sentence mode's target word does inside its sentence — so
@@ -1680,8 +1633,7 @@ function renderQuestion() {
     el.quizGradeButtons.classList.add('hidden');
     el.quizAnswerReveal.classList.add('hidden');
     el.quizOptions.classList.remove('hidden');
-    const [instructionMain, instructionSub] = q.context ? ['赤字の読み方は？', 'Choose the reading of the red kanji in this word']
-      : INSTRUCTION_TEXT[state.mode] || DEFAULT_INSTRUCTION;
+    const [instructionMain, instructionSub] = INSTRUCTION_TEXT[state.mode] || DEFAULT_INSTRUCTION;
     el.quizInstruction.innerHTML = `${instructionMain}<span>${instructionSub}</span>`;
     el.quizOptions.classList.toggle('is-reverse', isReverse);
     el.quizOptions.textContent = '';
@@ -2274,7 +2226,7 @@ function foldFull(reading) {
 function renderSimilar(q, selected, isCorrect) {
   el.quizSimilar.textContent = '';
   el.quizSimilar.classList.add('hidden');
-  if (state.mode !== 'kanji' || state.isLearn || q.context || !SettingsManager.get('showExamples')) return false;
+  if (state.mode !== 'kanji' || state.isLearn || !SettingsManager.get('showExamples')) return false;
   const neighbours = Array.isArray(similarKanji[q.text]) ? similarKanji[q.text] : [];
   // Complete readings (okurigana kept), kana scripts folded, edge hyphens
   // stripped on both sides — さ.げる must not match 左's さ.
@@ -2356,14 +2308,13 @@ function handleAnswer(selected, btnEl) {
   // kanji-part core that correctReading now holds (see wordCoreReading()).
   const spokenText = state.mode === 'sentence' ? q.sentence
     : state.mode === 'word' ? wordFullReading(q)
-    : state.mode !== 'reverse' ? (q.context ? q.context.reading : q.correctReading)
+    : state.mode !== 'reverse' ? q.correctReading
     : '';
   // Length for the reading pause: the whole sentence in sentence mode, the
   // reading otherwise — so longer content gets more time on screen.
   const readText = state.mode === 'sentence' ? q.sentence
     : state.mode === 'reverse' ? q.reading
     : state.mode === 'word' ? wordFullReading(q)
-    : q.context ? q.context.reading
     : q.correctReading;
 
   if (SettingsManager.get('autoAdvance')) {
@@ -2431,8 +2382,7 @@ function summaryRowHTML(q) {
   // Word mode's correctReading is only the quizzed kanji-part core (see
   // wordCoreReading()) — the summary should still show the whole reading.
   const reading = state.mode === 'word' ? wordDisplayReading(q) : displayReading(q, q.correctReading);
-  const shown = q.context ? `${display}<small>（${escapeHtml(q.context.word)}）</small>` : display;
-  return `<span>${shown}</span><span class="missed-item-meaning">${q.meaning}</span><span>${readingHTML(reading)}</span>`;
+  return `<span>${display}</span><span class="missed-item-meaning">${q.meaning}</span><span>${readingHTML(reading)}</span>`;
 }
 
 function showSummary() {

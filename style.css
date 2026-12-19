@@ -1516,5 +1516,3 @@ html, body {
 .ex-usage .quiz-target-kanji { color: var(--accent-ink); font-weight: bold; }
 
 /* Kanji-mode context question: the example word with the kanji highlighted. */
-.quiz-context { font-size: 2.2rem; margin: 0 0 1rem; }
-.quiz-context.hidden { display: none; }
