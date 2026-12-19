@@ -1415,10 +1415,14 @@ function kanjiComponentParts(root) {
       kids.forEach(add);
       return;
     }
-    // Only merge split halves (both carry kvg:part) — never fold a part into
-    // an unrelated whole component that happens to share its label.
-    const existing = node.getAttribute('kvg:part')
-      && parts.find((p) => p.label === label && p.nodes.every((n) => n.getAttribute('kvg:part')));
+    // Only merge the next half of a split component: its kvg:part number must
+    // exceed every part already collected (halves run 1, 2, ...). A same-label
+    // node that restarts at 1 is a distinct component, and a whole component
+    // is never folded into a split one.
+    const partNo = parseInt(node.getAttribute('kvg:part'), 10);
+    const existing = partNo
+      && parts.find((p) => p.label === label
+        && p.nodes.every((n) => parseInt(n.getAttribute('kvg:part'), 10) < partNo));
     if (existing) existing.nodes.push(node);
     else parts.push({ label, nodes: [node] });
   };
