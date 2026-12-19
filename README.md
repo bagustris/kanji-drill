@@ -554,7 +554,10 @@ kanji is never asked "how is it read?" — 虫 has two right answers. Kanji mode
 
 - **Bare question.** No label, as in the book: only readings of the asked
   type are offered, and on'yomi are written in katakana, kun'yomi in hiragana
-  (虫 → むし, 校 → コウ). Until the kanji is answered correctly,
+  (虫 → むし, 校 → コウ) from grade 3 on. Grade 1–2 kanji print everything in
+  hiragana (校 → こう) and never advance to later readings (青 しょう, 百 もも):
+  those pupils aren't taught on/kun or further readings yet
+  (`EARLY_GRADE_MAX`). Until the kanji is answered correctly,
   only the *taught* readings are asked: the primary reading plus any reading sharing its stem
   (`taughtReadings()`: 太 ふと.い/ふと.る, 黒 くろ.い/くろ, 色 いろ, 虫 むし,
   本 ほん), as on a drill-book page. Other readings (虫 ちゅう, 本 もと) join
