@@ -1393,10 +1393,41 @@ function kanjiCompositionRoot(container) {
 
 // Direct children only — see parseKanjiComposition's doc comment on why
 // depth matters (KanjiVG recurses to primitive strokes; only depth-1 groups
-// are textbook-level components).
-function kanjiComponentGroups(root) {
+// are textbook-level components). Returns [{label, nodes}]: one entry per
+// distinct component. KanjiVG names a few components with a "CDP-XXXX" id
+// (glyphs with no Unicode character, e.g. the 白+小 block inside 原) — those
+// are unprintable, so they are replaced by their own child components. A
+// component split in two (kvg:part="1"/"2", as in 武's 弋) is one entry whose
+// nodes share a color.
+function kanjiComponentParts(root) {
   if (!root) return [];
-  return [...root.children].filter((node) => node.tagName === 'g' && node.getAttribute('kvg:element'));
+  const parts = [];
+  let unusable = false;
+  const add = (node) => {
+    const label = node.getAttribute('kvg:element');
+    if (!label) return;
+    if (/^CDP-/i.test(label)) {
+      const kids = [...node.children].filter((c) => c.tagName === 'g' && c.getAttribute('kvg:element'));
+      // Nothing printable inside: showing the raw ID would be the bug, and
+      // dropping the group would leave its strokes uncolored and unlabeled,
+      // so show no composition for this kanji at all.
+      if (kids.length === 0) { unusable = true; return; }
+      kids.forEach(add);
+      return;
+    }
+    // Only merge the next half of a split component: its kvg:part number must
+    // exceed every part already collected (halves run 1, 2, ...). A same-label
+    // node that restarts at 1 is a distinct component, and a whole component
+    // is never folded into a split one.
+    const partNo = parseInt(node.getAttribute('kvg:part'), 10);
+    const existing = partNo
+      && parts.find((p) => p.label === label
+        && p.nodes.every((n) => parseInt(n.getAttribute('kvg:part'), 10) < partNo));
+    if (existing) existing.nodes.push(node);
+    else parts.push({ label, nodes: [node] });
+  };
+  [...root.children].filter((node) => node.tagName === 'g').forEach(add);
+  return unusable ? [] : parts;
 }
 
 function parseKanjiComposition(svgText) {
@@ -1407,7 +1438,7 @@ function parseKanjiComposition(svgText) {
   } catch {
     return [];
   }
-  const parts = kanjiComponentGroups(kanjiCompositionRoot(doc)).map((node) => node.getAttribute('kvg:element'));
+  const parts = kanjiComponentParts(kanjiCompositionRoot(doc)).map((p) => p.label);
   return parts.length >= 2 ? parts : [];
 }
 
@@ -1430,11 +1461,11 @@ const KANJI_PART_COLORS = ['var(--kanji-part-1)', 'var(--kanji-part-2)', 'var(--
 // text-replace in renderKanjiStrokeOrder. Must run before addStrokeTraceDots
 // (below), which reads each path's resulting stroke color for its own dot.
 function colorizeKanjiComponents(svg) {
-  const groups = kanjiComponentGroups(kanjiCompositionRoot(svg));
-  if (groups.length < 2) return;
-  groups.forEach((group, i) => {
+  const parts = kanjiComponentParts(kanjiCompositionRoot(svg));
+  if (parts.length < 2) return;
+  parts.forEach((part, i) => {
     const color = KANJI_PART_COLORS[i % KANJI_PART_COLORS.length];
-    group.querySelectorAll('path').forEach((path) => { path.style.stroke = color; });
+    part.nodes.forEach((g) => g.querySelectorAll('path').forEach((path) => { path.style.stroke = color; }));
   });
 }
 
