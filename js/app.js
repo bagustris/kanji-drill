@@ -718,11 +718,14 @@ function examplesForReading(examples, reading) {
 // few justified exceptions.
 // Verified against the 光村 grade-1 かん字 pages (furigana beside each kanji):
 // the data lists some on'yomi first (木 もく, 日 にち, 金 きん) or a different
-// kun (出 だ.す, 入 い.れる, 土 つち), but the book teaches き, ひ, かね,
-// で.る, はい.る and ど. Must match an entry in the kanji's readings exactly.
+// kun (出 だ.す, 入 い.れる), and 先 さき before せん, but the book teaches
+// き, ひ, かね, で.る, はい.る, せん first. The other readings arrive on later
+// pages (木 もく in 木よう日, 土 ど, 先 さき), which is what the "learned"
+// pool in buildKanjiQuestion() models. Must match an entry in the kanji's
+// readings exactly.
 const PRIMARY_READING_OVERRIDE = {
   生: 'せい', 学: 'がく',
-  木: 'き', 日: 'ひ', 金: 'かね', 出: 'で.る', 入: 'はい.る', 土: 'ど',
+  木: 'き', 日: 'ひ', 金: 'かね', 出: 'で.る', 入: 'はい.る', 先: 'せん',
 };
 
 function primaryReading(target) {
