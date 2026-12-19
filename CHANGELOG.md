@@ -4,11 +4,33 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Starting after 1.3.0, this project uses [Calendar Versioning](https://calver.org/)
-(`YYYY-MM-DD`, the release date) instead of semantic versioning.
+(`YYYY-MM-DD.N`: the release date plus a counter, `.1` for the first release
+merged that day, `.2` for the next, ...) instead of semantic versioning. Versions
+are stamped automatically when a PR is merged to `main` (see
+`scripts/bump-version.py`); describe your change under `## [Unreleased]`.
 
 The version shown in the app's Settings → About panel is read from the latest
 entry below (see `loadAppVersion()` in `js/app.js`), so this file is the single
 source of truth for the app version.
+
+## [Unreleased]
+
+### Added
+- **Check for updates** button in Settings, below Install: re-checks for a new
+  release, installs it and reloads, instead of waiting for the next visit.
+- Release versions are now `YYYY-MM-DD.N` and are stamped automatically on merge
+  to `main` (CHANGELOG, service-worker cache version, About panel).
+
+### Changed
+- Kanji mode asks the reading the 光村 drill book teaches first (木 き, 日 ひ,
+  金 かね, 出 で.る, 入 はい.る, 先 せん); other readings are asked as bare
+  questions once the kanji is answered correctly. Word-in-context questions are
+  removed from kanji mode, so the spoken reading is always the kanji's own.
+- The Learn card lists the book's reading first.
+
+### Fixed
+- The kanji composition hint no longer shows `CDP-XXXX` codes (components with no
+  Unicode character are replaced by their sub-components).
 
 ## [2026-12-14]
 

@@ -62,8 +62,11 @@ const OPTIONAL_ASSETS = ['data/similar-kanji.json'];
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_VERSION).then(async (cache) => {
-      await cache.addAll(CORE_ASSETS);
-      await Promise.all(OPTIONAL_ASSETS.map((url) => cache.add(url).catch(() => {})));
+      // cache: 'reload' skips the HTTP cache so a new release never precaches
+      // stale copies of its own files.
+      const fresh = (url) => new Request(url, { cache: 'reload' });
+      await cache.addAll(CORE_ASSETS.map(fresh));
+      await Promise.all(OPTIONAL_ASSETS.map((url) => cache.add(fresh(url)).catch(() => {})));
     })
   );
   self.skipWaiting();
