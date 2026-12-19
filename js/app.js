@@ -898,12 +898,14 @@ function buildCard(target, mode) {
   // before its on'yomi), not just the one randomly picked for TTS/summary.
   const allReadings = target.readings;
   if (mode === 'kanji') {
+    // The book's reading leads (木 き before もく), matching what Learn speaks.
+    const ordered = [correctReading, ...allReadings.filter((r) => r !== correctReading)];
     return {
       text: itemText(target),
       sourceGrade: target.sourceGrade,
       meaning: target.meaning,
       correctReading,
-      allReadings,
+      allReadings: ordered,
       examples: Array.isArray(target.examples) ? target.examples : [],
     };
   }
