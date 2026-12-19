@@ -803,12 +803,13 @@ const EARLY_GRADE_MAX = 2;
 // The later readings a grade 1–2 pupil has met by the book's second pass
 // (the 「読み方が新しいかん字」 boxes: 月よう日 げつ, 木よう日 もく, 土よう日 ど,
 // 水よう日 すい, 火よう日 か, 八日 よう, 大すき だい, 学ぶ まなぶ, 文字 もん,
-// 入れる いれる). Only these may follow the first reading for grade 1–2
+// 入れる いれる, 六日 むい, 七日 なの, 正月 しょう, 天の川 あま). Only these may follow the first reading for grade 1–2
 // kanji, once answered correctly; every other later reading (青 しょう,
 // 百 もも) isn't taught yet. Entries must match the kanji's readings exactly.
 const BOOK_LATER_READINGS = {
-  月: ['がつ', 'げつ'], 日: ['にち'], 木: ['もく'], 土: ['ど'], 水: ['すい'],
+  月: ['がつ', 'げつ'], 日: ['にち', 'か'], 木: ['もく'], 土: ['ど'], 水: ['すい'],
   火: ['か'], 八: ['よう'], 大: ['だい'], 学: ['まな.ぶ'], 文: ['もん'], 入: ['い.れる'],
+  六: ['むい'], 七: ['なの'], 正: ['しょう'], 天: ['あま'],
 };
 
 const toHiragana = (s) => s.replace(/[\u30A1-\u30F6]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60));
