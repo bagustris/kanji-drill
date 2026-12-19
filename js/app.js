@@ -489,16 +489,27 @@ function initUpdateButton() {
   const say = (text) => { el.updateHint.textContent = text; el.updateHint.classList.remove('hidden'); };
   const idle = () => { el.updateButton.disabled = false; };
 
+  // sw.js skips waiting and claims clients, so an update found on page load can
+  // take over while this page still runs the old HTML/JS. A controller change
+  // after load (when one already existed) means exactly that: reloading is the
+  // update. (The first-ever install also fires it, but then the page is current.)
+  let staleBehindWorker = false;
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController) staleBehindWorker = true; });
+
   el.updateButton.addEventListener('click', async () => {
     el.updateButton.disabled = true;
     say('確認中… — Checking…');
     try {
+      if (staleBehindWorker) { say('更新しました — Updated, reloading…'); setTimeout(() => location.reload(), 400); return; }
       const reg = await navigator.serviceWorker.getRegistration();
       if (!reg) { location.reload(); return; }
       let reloading = false;
       const reload = () => { if (!reloading) { reloading = true; location.reload(); } };
       await reg.update();
       const worker = reg.installing || reg.waiting;
+      // The update may have activated while reg.update() was in flight.
+      if (!worker && staleBehindWorker) { say('更新しました — Updated, reloading…'); setTimeout(reload, 400); return; }
       if (!worker) { say('最新バージョンです — Already up to date'); idle(); return; }
       say('更新中… — Updating…');
       // The worker skips waiting and claims clients, so once it is active the
