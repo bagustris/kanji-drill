@@ -794,6 +794,12 @@ function primaryReading(target) {
 // it asks a bare question with no label (as in the book); only readings of the
 // asked type are offered, on'yomi in katakana (虫 -> むし, 校 -> コウ).
 
+// Grades 1–2: pupils meet only the readings the book teaches on each kanji's
+// page, all in hiragana, with no on/kun distinction. For these kanji a bare
+// question never moves on to the later readings (青 しょう, 百 もも), and
+// on'yomi aren't shown in katakana.
+const EARLY_GRADE_MAX = 2;
+
 const toHiragana = (s) => s.replace(/[\u30A1-\u30F6]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60));
 const toKatakana = (s) => s.replace(/[\u3041-\u3096]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 0x60));
 
@@ -806,8 +812,10 @@ function readingTypeOf(entry, reading) {
 
 // On'yomi are shown in katakana in a bare 音 question, as in a drill book.
 // Display only: the stored/compared answer strings stay hiragana.
+// Grade 1–2 pages (see EARLY_GRADE_MAX) print every reading in hiragana — the
+// on/kun distinction isn't taught yet — so katakana starts at grade 3.
 function displayReading(q, reading) {
-  return q.readingType === 'on' ? toKatakana(reading) : reading;
+  return q.readingType === 'on' && q.sourceGrade > EARLY_GRADE_MAX ? toKatakana(reading) : reading;
 }
 
 // A drill-book page teaches one or two readings per kanji, and they are
@@ -836,7 +844,7 @@ function buildKanjiQuestion(target, itemList) {
     frequency: target.frequency,
   };
 
-  // Bare questions only. The book teaches a kanji's first reading on its first
+  // Bare questions only. From grade 3 the book teaches a kanji's first reading on its first
   // page and further readings on later pages (木 き, later もく), so once the
   // kanji has been answered correctly the other readings join the pool. Half
   // of those later questions still revisit the first (taught) reading.
@@ -844,7 +852,7 @@ function buildKanjiQuestion(target, itemList) {
   const taught = taughtReadings(target);
   const taughtKeys = new Set(taught.map((r) => matchKey(coreReading(r))));
   const later = target.readings.filter((r) => !taughtKeys.has(matchKey(coreReading(r))));
-  const useLater = learned && later.length > 0 && Math.random() < 0.5;
+  const useLater = target.sourceGrade > EARLY_GRADE_MAX && learned && later.length > 0 && Math.random() < 0.5;
   const pool = useLater ? later : taught;
   // Don't repeat the reading just asked for this kanji when there's a choice.
   const fresh = pool.filter((r) => r !== lastKanjiReading[base.id]);

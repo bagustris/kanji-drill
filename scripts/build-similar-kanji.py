@@ -23,7 +23,7 @@ for g in range(1, 10):
     for e in json.load(open(f'{K}kyoiku-grade{g}.json')):
         k = e['kanji']
         p = OVERRIDE.get(k, e['readings'][0])
-        shown = kata(p) if types[k].get(p) == 'o' else p
+        shown = kata(p) if types[k].get(p) == 'o' and g > 2 else p  # grades 1-2 stay hiragana
         gloss = e['meaning'].split(',')[0].strip()
         info[k] = (g, shown, gloss, sorted({full(r) for r in e['readings']}))
 out = {}
