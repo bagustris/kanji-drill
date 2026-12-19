@@ -792,7 +792,8 @@ function primaryReading(target) {
 // Mimics a Japanese elementary 漢字ドリル. A bare kanji is never asked "how is
 // it read?" — that has several right answers (虫 むし / ちゅう). Instead:
 // it asks a bare question with no label (as in the book); only readings of the
-// asked type are offered, on'yomi in katakana (虫 -> むし, 校 -> コウ).
+// asked type are offered, on'yomi in katakana from grade 3 on (虫 -> むし,
+// 校 -> コウ; grade 1–2 stay hiragana, see EARLY_GRADE_MAX).
 
 // Grades 1–2: pupils meet only the readings the book teaches on each kanji's
 // page, all in hiragana, with no on/kun distinction. For these kanji a bare
@@ -803,9 +804,12 @@ const EARLY_GRADE_MAX = 2;
 // The later readings a grade 1–2 pupil has met by the book's second pass
 // (the 「読み方が新しいかん字」 boxes: 月よう日 げつ, 木よう日 もく, 土よう日 ど,
 // 水よう日 すい, 火よう日 か, 八日 よう, 大すき だい, 学ぶ まなぶ, 文字 もん,
-// 入れる いれる, 六日 むい, 七日 なの, 正月 しょう, 天の川 あま). Only these may follow the first reading for grade 1–2
-// kanji, once answered correctly; every other later reading (青 しょう,
-// 百 もも) isn't taught yet. Entries must match the kanji's readings exactly.
+// 入れる いれる, 二日 か, 六日 むい, 七日 なの, 正月 しょう, 天の川 あま; 月 がつ
+// and 日 にち come from the same pages). Only these may follow the first
+// reading for grade 1–2 kanji, once answered correctly; every other later
+// reading (青 しょう, 百 もも) isn't taught yet. Not yet confirmed against a
+// page, so absent: 金 きん, 先 さき, 出 だ.す. Entries must match the kanji's
+// readings exactly.
 const BOOK_LATER_READINGS = {
   月: ['がつ', 'げつ'], 日: ['にち', 'か'], 木: ['もく'], 土: ['ど'], 水: ['すい'],
   火: ['か'], 八: ['よう'], 大: ['だい'], 学: ['まな.ぶ'], 文: ['もん'], 入: ['い.れる'],
@@ -846,6 +850,19 @@ function taughtReadings(target) {
 // Reading most recently asked per kanji id, this session only.
 const lastKanjiReading = {};
 
+// For a grade 1–2 question, limits every grade 1–2 candidate to the readings a
+// pupil has been taught (its taught readings plus BOOK_LATER_READINGS), so
+// untaught ones (青 しょう, 百 もも) can't show up as options. Later-grade
+// candidates are left alone.
+function earlyGradePool(itemList) {
+  return itemList.map((item) => {
+    if (item.sourceGrade > EARLY_GRADE_MAX) return item;
+    const allowed = new Set([...taughtReadings(item), ...(BOOK_LATER_READINGS[item.kanji] || [])]);
+    const readings = item.readings.filter((r) => allowed.has(r));
+    return readings.length ? { ...item, readings } : item;
+  });
+}
+
 function buildKanjiQuestion(target, itemList) {
   const types = target.readingTypes;
   const base = {
@@ -856,10 +873,11 @@ function buildKanjiQuestion(target, itemList) {
     frequency: target.frequency,
   };
 
-  // Bare questions only. From grade 3 the book teaches a kanji's first reading on its first
+  // Bare questions only. The book teaches a kanji's first reading on its first
   // page and further readings on later pages (木 き, later もく), so once the
-  // kanji has been answered correctly the other readings join the pool. Half
-  // of those later questions still revisit the first (taught) reading.
+  // kanji has been answered correctly the other readings join the pool — for
+  // grade 1–2 kanji only those in BOOK_LATER_READINGS. Half of those later
+  // questions still revisit the first (taught) reading.
   const learned = ProgressManager.getCorrectCount(base.id) > 0;
   const taught = taughtReadings(target);
   const taughtKeys = new Set(taught.map((r) => matchKey(coreReading(r))));
@@ -875,7 +893,7 @@ function buildKanjiQuestion(target, itemList) {
   const readingType = types ? readingTypeOf(target, correctReading) : null;
   const distractors = DistractorGenerator.generate(
     { ...base, reading: correctReading, otherReadings: target.readings, readingType },
-    itemList,
+    early ? earlyGradePool(itemList) : itemList,
   );
   return {
     text: base.text,

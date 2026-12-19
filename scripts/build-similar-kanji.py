@@ -17,14 +17,18 @@ types = json.load(open('data/reading-types.json'))
 kata = lambda s: ''.join(chr(ord(c) + 0x60) if 'ぁ' <= c <= 'ゖ' else c for c in s)
 fold = lambda s: ''.join(chr(ord(c) - 0x60) if 'ァ' <= c <= 'ヶ' else c for c in s)
 full = lambda r: fold(r.strip('-'))
-# Keep in sync with PRIMARY_READING_OVERRIDE in js/app.js.
-OVERRIDE = {'生': 'せい', '学': 'がく', '木': 'き', '日': 'ひ', '金': 'かね', '出': 'で.る', '入': 'はい.る', '先': 'せん'}
+# Read from js/app.js so the two can't drift.
+import re
+src = open('js/app.js', encoding='utf-8').read()
+EARLY = int(re.search(r'const EARLY_GRADE_MAX = (\d+);', src).group(1))
+block = re.search(r'const PRIMARY_READING_OVERRIDE = \{(.*?)\};', src, re.S).group(1)
+OVERRIDE = dict(re.findall(r"(\S):\s*'([^']+)'", block))
 info = {}
 for g in range(1, 10):
     for e in json.load(open(f'{K}kyoiku-grade{g}.json')):
         k = e['kanji']
         p = OVERRIDE.get(k, e['readings'][0])
-        shown = kata(p) if types[k].get(p) == 'o' and g > 2 else p  # grades 1-2 stay hiragana
+        shown = kata(p) if types[k].get(p) == 'o' and g > EARLY else p  # grades 1-2 stay hiragana
         gloss = e['meaning'].split(',')[0].strip()
         info[k] = (g, shown, gloss, sorted({full(r) for r in e['readings']}))
 # Pairs the drill book itself flags on its まちがえやすいかん字 pages (grade 1-2).
