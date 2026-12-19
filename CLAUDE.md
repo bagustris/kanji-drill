@@ -46,8 +46,10 @@ top-level `const`s / IIFEs). When adding a new module:
 2. Add its path to `CORE_ASSETS` in `sw.js` — the service worker precaches
    an explicit file list, not a glob, so a forgotten entry means the file
    silently 404s for users running the installed/offline PWA even though it
-   works fine when testing over a live connection. Bump `CACHE_VERSION` in
-   `sw.js` when changing any cached file so clients pick up the update.
+   works fine when testing over a live connection. Don't bump `CACHE_VERSION` by hand: on merge to `main`,
+   `.github/workflows/deploy-pages.yml` runs `scripts/bump-version.py`, which stamps
+   `YYYY-MM-DD.N` (`.1` = first merge that day) into `CHANGELOG.md`, `sw.js` and
+   `index.html`. Note your change under `## [Unreleased]` in `CHANGELOG.md`.
 
 ### Layers
 

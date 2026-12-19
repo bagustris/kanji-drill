@@ -100,6 +100,9 @@ const el = {
   settingStudyModeButtons: document.querySelectorAll('#setting-study-mode .segmented-btn'),
   installButton: document.getElementById('btn-install'),
   installHint: document.getElementById('settings-install-hint'),
+  updateRow: document.getElementById('settings-update-row'),
+  updateButton: document.getElementById('btn-update'),
+  updateHint: document.getElementById('settings-update-hint'),
   aboutVersion: document.getElementById('about-version'),
 };
 
@@ -470,11 +473,53 @@ function initSettingsPanel() {
   });
 
   renderInstallRow();
+  initUpdateButton();
+}
+
+// Manual "check for updates". The service worker serves the cache first and
+// refreshes it in the background, so a new release normally shows up only on
+// the visit after the one that fetched it. This forces the check: ask the
+// browser to re-fetch sw.js (its CACHE_VERSION changes every release), wait
+// for the new worker to take over, then reload so the page runs the new files.
+function initUpdateButton() {
+  if (!('serviceWorker' in navigator) || !location.protocol.startsWith('http')) {
+    el.updateRow.classList.add('hidden');
+    return;
+  }
+  const say = (text) => { el.updateHint.textContent = text; el.updateHint.classList.remove('hidden'); };
+  const idle = () => { el.updateButton.disabled = false; };
+
+  el.updateButton.addEventListener('click', async () => {
+    el.updateButton.disabled = true;
+    say('確認中… — Checking…');
+    try {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (!reg) { location.reload(); return; }
+      let reloading = false;
+      const reload = () => { if (!reloading) { reloading = true; location.reload(); } };
+      await reg.update();
+      const worker = reg.installing || reg.waiting;
+      if (!worker) { say('最新バージョンです — Already up to date'); idle(); return; }
+      say('更新中… — Updating…');
+      // The worker skips waiting and claims clients, so once it is active the
+      // fresh cache is in place; the timeout covers a stalled download.
+      const giveUp = setTimeout(() => { say('更新できませんでした。もう一度お試しください — Update failed, try again'); idle(); }, 30000);
+      const done = () => { clearTimeout(giveUp); say('更新しました — Updated, reloading…'); setTimeout(reload, 400); };
+      if (worker.state === 'activated') { done(); return; }
+      worker.addEventListener('statechange', () => {
+        if (worker.state === 'activated') done();
+        else if (worker.state === 'redundant') { clearTimeout(giveUp); say('更新できませんでした。もう一度お試しください — Update failed, try again'); idle(); }
+      });
+    } catch {
+      say('更新を確認できませんでした (オフライン?) — Could not check (offline?)');
+      idle();
+    }
+  });
 }
 
 // The About panel's version is read from CHANGELOG.md (the single source of
 // truth — see its header) rather than duplicated here: parse the newest
-// `## [YYYY-MM-DD]` (or legacy `## [x.y.z]`) heading and show it. The static
+// `## [YYYY-MM-DD.N]` (or legacy `## [x.y.z]`) heading and show it. The static
 // v-number in index.html is the offline/pre-fetch fallback, so a failed
 // fetch just leaves that in place.
 async function loadAppVersion() {
@@ -482,7 +527,7 @@ async function loadAppVersion() {
     const res = await fetch('CHANGELOG.md');
     if (!res.ok) return;
     const text = await res.text();
-    const match = text.match(/^##\s*\[(\d{4}-\d{2}-\d{2}|\d+\.\d+\.\d+)\]/m);
+    const match = text.match(/^##\s*\[(\d{4}-\d{2}-\d{2}(?:\.\d+)?|\d+\.\d+\.\d+)\]/m);
     if (match) el.aboutVersion.textContent = `v${match[1]}`;
   } catch {
     // offline / fetch blocked — keep the static fallback from index.html
