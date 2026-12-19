@@ -17,7 +17,8 @@ types = json.load(open('data/reading-types.json'))
 kata = lambda s: ''.join(chr(ord(c) + 0x60) if 'ぁ' <= c <= 'ゖ' else c for c in s)
 fold = lambda s: ''.join(chr(ord(c) - 0x60) if 'ァ' <= c <= 'ヶ' else c for c in s)
 full = lambda r: fold(r.strip('-'))
-OVERRIDE = {'生': 'せい', '学': 'がく'}
+# Keep in sync with PRIMARY_READING_OVERRIDE in js/app.js.
+OVERRIDE = {'生': 'せい', '学': 'がく', '木': 'き', '日': 'ひ', '金': 'かね', '出': 'で.る', '入': 'はい.る', '先': 'せん'}
 info = {}
 for g in range(1, 10):
     for e in json.load(open(f'{K}kyoiku-grade{g}.json')):
@@ -26,6 +27,13 @@ for g in range(1, 10):
         shown = kata(p) if types[k].get(p) == 'o' and g > 2 else p  # grades 1-2 stay hiragana
         gloss = e['meaning'].split(',')[0].strip()
         info[k] = (g, shown, gloss, sorted({full(r) for r in e['readings']}))
+# Pairs the drill book itself flags on its まちがえやすいかん字 pages (grade 1-2).
+# Pinned ahead of the component ranking, in both directions.
+BOOK_PAIRS = ['木本', '王玉', '貝見', '日目', '学字', '人入', '大犬', '村林']
+pinned = {}
+for a, b in BOOK_PAIRS:
+    pinned.setdefault(a, []).append(b)
+    pinned.setdefault(b, []).append(a)
 out = {}
 for k, (g, *_rest) in info.items():
     mine = rad.get(k, set())
@@ -38,7 +46,8 @@ for k, (g, *_rest) in info.items():
         if j < 0.5 or (shared < 3 and min(len(mine), len(rad[o])) < 3): continue
         cands.append((0 if og <= g else 1, -j, og, o))
     cands.sort()
-    if cands:
-        out[k] = [[o, info[o][0], info[o][1], info[o][2], info[o][3]] for *_x, o in cands[:5]]
+    ranked = pinned.get(k, []) + [o for *_x, o in cands if o not in pinned.get(k, [])]
+    if ranked:
+        out[k] = [[o, info[o][0], info[o][1], info[o][2], info[o][3]] for o in ranked[:5]]
 json.dump(out, open('data/similar-kanji.json', 'w'), ensure_ascii=False, separators=(',', ':'))
 print(len(out), 'kanji with neighbours')
