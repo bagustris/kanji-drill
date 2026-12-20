@@ -858,6 +858,13 @@ const lastKanjiReading = {};
 // pupil has been taught (its taught readings plus BOOK_LATER_READINGS), so
 // untaught ones (青 しょう, 百 もも) can't show up as options. Later-grade
 // candidates are left alone.
+// Reverse and Learn show readings straight from the data (on'yomi in
+// katakana); grade 1–2 kanji print them in hiragana like the book, matching
+// displayReading() in the quiz. Display only — never used for comparisons.
+function gradeScript(target, reading) {
+  return target.sourceGrade <= EARLY_GRADE_MAX ? toHiragana(reading) : reading;
+}
+
 function earlyGradePool(itemList) {
   return itemList.map((item) => {
     if (item.sourceGrade > EARLY_GRADE_MAX) return item;
@@ -962,7 +969,7 @@ function buildQuestion(target, itemList, mode) {
 // rendering and the summary row differ (both branch on state.mode).
 function buildReverseQuestion(target, itemList) {
   const kanji = itemText(target);
-  const reading = primaryReading(target);
+  const reading = gradeScript(target, primaryReading(target));
   const question = {
     id: ProgressManager.getQuestionId('reverse', target.sourceGrade, kanji),
     text: kanji,
@@ -993,11 +1000,11 @@ function buildReverseQuestion(target, itemList) {
 // shape minus `options` — a flashcard has nothing to distract, so there's no
 // need to pay DistractorGenerator's cost building a set that's never shown.
 function buildCard(target, mode) {
-  const correctReading = mode === 'kanji' ? primaryReading(target) : shuffle(target.readings)[0];
+  const correctReading = mode === 'kanji' ? gradeScript(target, primaryReading(target)) : shuffle(target.readings)[0];
   // Learn mode is a study view, not a quiz reveal — it shows every reading a
   // kanji/word carries (kept in the data's own order, e.g. 分's kun'yomi
   // before its on'yomi), not just the one randomly picked for TTS/summary.
-  const allReadings = target.readings;
+  const allReadings = mode === 'kanji' ? target.readings.map((r) => gradeScript(target, r)) : target.readings;
   if (mode === 'kanji') {
     // The book's reading leads (木 き before もく), matching what Learn speaks.
     const ordered = [correctReading, ...allReadings.filter((r) => r !== correctReading)];
@@ -1024,14 +1031,14 @@ function buildCard(target, mode) {
 
 function buildReverseCard(target) {
   const kanji = itemText(target);
-  const reading = primaryReading(target);
+  const reading = gradeScript(target, primaryReading(target));
   return {
     text: kanji,
     sourceGrade: target.sourceGrade,
     reading,
     meaning: target.meaning,
     correctReading: kanji,
-    allReadings: target.readings,
+    allReadings: target.readings.map((r) => gradeScript(target, r)),
     isReverse: true,
     examples: Array.isArray(target.examples) ? target.examples : [],
   };
