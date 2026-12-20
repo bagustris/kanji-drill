@@ -785,7 +785,10 @@ const PRIMARY_READING_OVERRIDE = {
 
 function primaryReading(target) {
   const override = PRIMARY_READING_OVERRIDE[target.kanji];
-  return override && target.readings.includes(override) ? override : target.readings[0];
+  // The data writes on'yomi in katakana (セイ), the override tables in
+  // hiragana, so match with the kana scripts folded.
+  const hit = override && target.readings.find((r) => toHiragana(r) === override);
+  return hit || target.readings[0];
 }
 
 // --- Kanji mode questions -------------------------------------------------
@@ -831,7 +834,8 @@ function readingTypeOf(entry, reading) {
 // Grade 1–2 pages (see EARLY_GRADE_MAX) print every reading in hiragana — the
 // on/kun distinction isn't taught yet — so katakana starts at grade 3.
 function displayReading(q, reading) {
-  return q.readingType === 'on' && q.sourceGrade > EARLY_GRADE_MAX ? toKatakana(reading) : reading;
+  if (q.readingType !== 'on') return reading;
+  return q.sourceGrade > EARLY_GRADE_MAX ? toKatakana(reading) : toHiragana(reading);
 }
 
 // A drill-book page teaches one or two readings per kanji, and they are
@@ -857,8 +861,9 @@ const lastKanjiReading = {};
 function earlyGradePool(itemList) {
   return itemList.map((item) => {
     if (item.sourceGrade > EARLY_GRADE_MAX) return item;
-    const allowed = new Set([...taughtReadings(item), ...(BOOK_LATER_READINGS[item.kanji] || [])]);
-    const readings = item.readings.filter((r) => allowed.has(r));
+    const later = BOOK_LATER_READINGS[item.kanji] || [];
+    const taught = new Set(taughtReadings(item));
+    const readings = item.readings.filter((r) => taught.has(r) || later.includes(toHiragana(r)));
     return readings.length ? { ...item, readings } : item;
   });
 }
@@ -883,7 +888,7 @@ function buildKanjiQuestion(target, itemList) {
   const taughtKeys = new Set(taught.map((r) => matchKey(coreReading(r))));
   const early = target.sourceGrade <= EARLY_GRADE_MAX;
   const bookLater = BOOK_LATER_READINGS[target.kanji] || [];
-  const later = target.readings.filter((r) => !taughtKeys.has(matchKey(coreReading(r))) && (!early || bookLater.includes(r)));
+  const later = target.readings.filter((r) => !taughtKeys.has(matchKey(coreReading(r))) && (!early || bookLater.includes(toHiragana(r))));
   const useLater = learned && later.length > 0 && Math.random() < 0.5;
   const pool = useLater ? later : taught;
   // Don't repeat the reading just asked for this kanji when there's a choice.

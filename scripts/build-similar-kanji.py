@@ -28,8 +28,10 @@ info = {}
 for g in range(1, 10):
     for e in json.load(open(f'{K}kyoiku-grade{g}.json')):
         k = e['kanji']
-        p = OVERRIDE.get(k, e['readings'][0])
-        shown = kata(p) if types[k].get(p) == 'o' and g > EARLY else p  # grades 1-2 stay hiragana
+        # the data writes on'yomi in katakana, the override table is hiragana
+        p = next((r for r in e['readings'] if fold(r) == OVERRIDE.get(k)), e['readings'][0])
+        if types[k].get(p) == 'o': shown = kata(p) if g > EARLY else fold(p)  # grades 1-2 stay hiragana
+        else: shown = p
         gloss = e['meaning'].split(',')[0].strip()
         info[k] = (g, shown, gloss, sorted({full(r) for r in e['readings']}))
 # Pairs the drill book itself flags on its まちがえやすいかん字 pages (grade 1-2).
