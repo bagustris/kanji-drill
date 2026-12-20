@@ -5,7 +5,8 @@ submodule's kanji_n1..n5.csv; at least 2 shared). Candidates from the same or an
 earlier grade rank first. Each entry is
   [kanji, grade, shownReading, gloss, [allReadings]]
 so the app can show it without loading that kanji's grade file. shownReading is
-the first-listed reading (on'yomi in katakana), with the 生/学 overrides.
+the primary reading (PRIMARY_READING_OVERRIDE in js/app.js; on'yomi in
+katakana from grade 3 on, hiragana for grade 1-2 as in the drill book).
 Run from the repo root after updating the submodule."""
 import csv, json
 K = 'vendor/kanji-data/kanji/'
