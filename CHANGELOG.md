@@ -13,6 +13,11 @@ The version shown in the app's Settings → About panel is read from the latest
 entry below (see `loadAppVersion()` in `js/app.js`), so this file is the single
 source of truth for the app version.
 
+## [2026-12-20.1]
+
+### Changed
+- Grades 1-2: book-only readings, hiragana on'yomi, book look-alike pairs
+
 ## [2026-12-19.1]
 
 ### Added
