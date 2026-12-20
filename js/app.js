@@ -785,14 +785,39 @@ const PRIMARY_READING_OVERRIDE = {
 
 function primaryReading(target) {
   const override = PRIMARY_READING_OVERRIDE[target.kanji];
-  return override && target.readings.includes(override) ? override : target.readings[0];
+  // The data writes on'yomi in katakana (セイ), the override tables in
+  // hiragana, so match with the kana scripts folded.
+  const hit = override && target.readings.find((r) => toHiragana(r) === override);
+  return hit || target.readings[0];
 }
 
 // --- Kanji mode questions -------------------------------------------------
 // Mimics a Japanese elementary 漢字ドリル. A bare kanji is never asked "how is
 // it read?" — that has several right answers (虫 むし / ちゅう). Instead:
 // it asks a bare question with no label (as in the book); only readings of the
-// asked type are offered, on'yomi in katakana (虫 -> むし, 校 -> コウ).
+// asked type are offered, on'yomi in katakana from grade 3 on (虫 -> むし,
+// 校 -> コウ; grade 1–2 stay hiragana, see EARLY_GRADE_MAX).
+
+// Grades 1–2: pupils meet only the readings the book teaches on each kanji's
+// page, all in hiragana, with no on/kun distinction. For these kanji a bare
+// question never moves on to the later readings (青 しょう, 百 もも), and
+// on'yomi aren't shown in katakana.
+const EARLY_GRADE_MAX = 2;
+
+// The later readings a grade 1–2 pupil has met by the book's second pass
+// (the 「読み方が新しいかん字」 boxes: 月よう日 げつ, 木よう日 もく, 土よう日 ど,
+// 水よう日 すい, 火よう日 か, 八日 よう, 大すき だい, 学ぶ まなぶ, 文字 もん,
+// 入れる いれる, 二日 か, 六日 むい, 七日 なの, 正月 しょう, 天の川 あま; 月 がつ
+// and 日 にち come from the same pages). Only these may follow the first
+// reading for grade 1–2 kanji, once answered correctly; every other later
+// reading (青 しょう, 百 もも) isn't taught yet. Not yet confirmed against a
+// page, so absent: 金 きん, 先 さき, 出 だ.す. Entries must match the kanji's
+// readings exactly.
+const BOOK_LATER_READINGS = {
+  月: ['がつ', 'げつ'], 日: ['にち', 'か'], 木: ['もく'], 土: ['ど'], 水: ['すい'],
+  火: ['か'], 八: ['よう'], 大: ['だい'], 学: ['まな.ぶ'], 文: ['もん'], 入: ['い.れる'],
+  六: ['むい'], 七: ['なの'], 正: ['しょう'], 天: ['あま'],
+};
 
 const toHiragana = (s) => s.replace(/[\u30A1-\u30F6]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60));
 const toKatakana = (s) => s.replace(/[\u3041-\u3096]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 0x60));
@@ -806,8 +831,11 @@ function readingTypeOf(entry, reading) {
 
 // On'yomi are shown in katakana in a bare 音 question, as in a drill book.
 // Display only: the stored/compared answer strings stay hiragana.
+// Grade 1–2 pages (see EARLY_GRADE_MAX) print every reading in hiragana — the
+// on/kun distinction isn't taught yet — so katakana starts at grade 3.
 function displayReading(q, reading) {
-  return q.readingType === 'on' ? toKatakana(reading) : reading;
+  if (q.readingType !== 'on') return reading;
+  return q.sourceGrade > EARLY_GRADE_MAX ? toKatakana(reading) : toHiragana(reading);
 }
 
 // A drill-book page teaches one or two readings per kanji, and they are
@@ -826,6 +854,27 @@ function taughtReadings(target) {
 // Reading most recently asked per kanji id, this session only.
 const lastKanjiReading = {};
 
+// For a grade 1–2 question, limits every grade 1–2 candidate to the readings a
+// pupil has been taught (its taught readings plus BOOK_LATER_READINGS), so
+// untaught ones (青 しょう, 百 もも) can't show up as options. Later-grade
+// candidates are left alone.
+// Reverse and Learn show readings straight from the data (on'yomi in
+// katakana); grade 1–2 kanji print them in hiragana like the book, matching
+// displayReading() in the quiz. Display only — never used for comparisons.
+function gradeScript(target, reading) {
+  return target.sourceGrade <= EARLY_GRADE_MAX ? toHiragana(reading) : reading;
+}
+
+function earlyGradePool(itemList) {
+  return itemList.map((item) => {
+    if (item.sourceGrade > EARLY_GRADE_MAX) return item;
+    const later = BOOK_LATER_READINGS[item.kanji] || [];
+    const taught = new Set(taughtReadings(item));
+    const readings = item.readings.filter((r) => taught.has(r) || later.includes(toHiragana(r)));
+    return readings.length ? { ...item, readings } : item;
+  });
+}
+
 function buildKanjiQuestion(target, itemList) {
   const types = target.readingTypes;
   const base = {
@@ -838,12 +887,15 @@ function buildKanjiQuestion(target, itemList) {
 
   // Bare questions only. The book teaches a kanji's first reading on its first
   // page and further readings on later pages (木 き, later もく), so once the
-  // kanji has been answered correctly the other readings join the pool. Half
-  // of those later questions still revisit the first (taught) reading.
+  // kanji has been answered correctly the other readings join the pool — for
+  // grade 1–2 kanji only those in BOOK_LATER_READINGS. Half of those later
+  // questions still revisit the first (taught) reading.
   const learned = ProgressManager.getCorrectCount(base.id) > 0;
   const taught = taughtReadings(target);
   const taughtKeys = new Set(taught.map((r) => matchKey(coreReading(r))));
-  const later = target.readings.filter((r) => !taughtKeys.has(matchKey(coreReading(r))));
+  const early = target.sourceGrade <= EARLY_GRADE_MAX;
+  const bookLater = BOOK_LATER_READINGS[target.kanji] || [];
+  const later = target.readings.filter((r) => !taughtKeys.has(matchKey(coreReading(r))) && (!early || bookLater.includes(toHiragana(r))));
   const useLater = learned && later.length > 0 && Math.random() < 0.5;
   const pool = useLater ? later : taught;
   // Don't repeat the reading just asked for this kanji when there's a choice.
@@ -853,7 +905,7 @@ function buildKanjiQuestion(target, itemList) {
   const readingType = types ? readingTypeOf(target, correctReading) : null;
   const distractors = DistractorGenerator.generate(
     { ...base, reading: correctReading, otherReadings: target.readings, readingType },
-    itemList,
+    early ? earlyGradePool(itemList) : itemList,
   );
   return {
     text: base.text,
@@ -917,7 +969,7 @@ function buildQuestion(target, itemList, mode) {
 // rendering and the summary row differ (both branch on state.mode).
 function buildReverseQuestion(target, itemList) {
   const kanji = itemText(target);
-  const reading = primaryReading(target);
+  const reading = gradeScript(target, primaryReading(target));
   const question = {
     id: ProgressManager.getQuestionId('reverse', target.sourceGrade, kanji),
     text: kanji,
@@ -948,11 +1000,11 @@ function buildReverseQuestion(target, itemList) {
 // shape minus `options` — a flashcard has nothing to distract, so there's no
 // need to pay DistractorGenerator's cost building a set that's never shown.
 function buildCard(target, mode) {
-  const correctReading = mode === 'kanji' ? primaryReading(target) : shuffle(target.readings)[0];
+  const correctReading = mode === 'kanji' ? gradeScript(target, primaryReading(target)) : shuffle(target.readings)[0];
   // Learn mode is a study view, not a quiz reveal — it shows every reading a
   // kanji/word carries (kept in the data's own order, e.g. 分's kun'yomi
   // before its on'yomi), not just the one randomly picked for TTS/summary.
-  const allReadings = target.readings;
+  const allReadings = mode === 'kanji' ? target.readings.map((r) => gradeScript(target, r)) : target.readings;
   if (mode === 'kanji') {
     // The book's reading leads (木 き before もく), matching what Learn speaks.
     const ordered = [correctReading, ...allReadings.filter((r) => r !== correctReading)];
@@ -979,14 +1031,14 @@ function buildCard(target, mode) {
 
 function buildReverseCard(target) {
   const kanji = itemText(target);
-  const reading = primaryReading(target);
+  const reading = gradeScript(target, primaryReading(target));
   return {
     text: kanji,
     sourceGrade: target.sourceGrade,
     reading,
     meaning: target.meaning,
     correctReading: kanji,
-    allReadings: target.readings,
+    allReadings: target.readings.map((r) => gradeScript(target, r)),
     isReverse: true,
     examples: Array.isArray(target.examples) ? target.examples : [],
   };

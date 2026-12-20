@@ -200,7 +200,9 @@ first moving the data back to a plain committed directory.
 `data/gradeN.json` (kanji mode): `{ "kanji": "口", "readings": ["くち", "コウ"], "meaning": "..." }`
 **Reading script is meaningful, not cosmetic**: on'yomi are written in
 katakana, kun'yomi in hiragana, with a `.` marking the okurigana boundary
-(`なが.い`, rendered with the tail greyed by `readingHTML()`). Anything
+(`なが.い`, rendered with the tail greyed by `readingHTML()`). That is the stored form;
+*display* of on'yomi is katakana only from grade 3 (`displayReading()`, `EARLY_GRADE_MAX`) — grade 1–2
+kanji show everything in hiragana, as the drill book does. Anything
 comparing or deduping readings must therefore fold the two kana scripts
 together first (`readingKey()` in `DistractorGenerator.js`, `foldReading()`
 in `SimilarityFeatures.js`) — キョウ and きょう are one spoken answer, and
