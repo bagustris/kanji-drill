@@ -1210,6 +1210,10 @@ html, body {
    own target (.quiz-target-kanji). */
 .ex-target { color: var(--accent-ink); font-weight: bold; }
 
+/* Weak-spot clue shown before answering. */
+#quiz-clue { margin-bottom: 0.8rem; }
+.ex-sentence-clue { flex-basis: 100%; font-size: 1.15rem; }
+
 /* "Weak spot" marker for a leech (a kanji the learner keeps missing). Subtle,
    amber, and self-explaining — signals the meaning is being shown as extra
    help, not that anything is broken. */

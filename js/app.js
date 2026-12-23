@@ -66,6 +66,7 @@ const el = {
   quizAnswerReveal: document.getElementById('quiz-answer-reveal'),
   quizGradeButtons: document.getElementById('quiz-grade-buttons'),
   quizExamples: document.getElementById('quiz-examples'),
+  quizClue: document.getElementById('quiz-clue'),
   quizSimilar: document.getElementById('quiz-similar'),
   quizUsage: document.getElementById('quiz-usage'),
   quizContinue: document.getElementById('quiz-continue'),
@@ -733,16 +734,29 @@ function allReadingsHTML(q) {
 // under the grade it actually belongs to (grade2:山 whether it was drilled
 // from the grade-2 button or a review round). Keying it any other way would
 // fork one kanji's history into two records.
+// Due reviews come first (most overdue first), then unseen questions, then the
+// rest. QuestionSelector ranks within the last two groups.
 function pickQuestions(itemList, mode, count) {
-  const remaining = itemList.map((entry) => ({ id: ProgressManager.getQuestionId(mode, entry.sourceGrade, itemText(entry)), entry }));
-  const picked = [];
-  while (picked.length < count && remaining.length > 0) {
-    const choice = QuestionSelector.select(remaining);
-    if (!choice) break;
-    picked.push(choice.entry);
-    remaining.splice(remaining.findIndex((p) => p.id === choice.id), 1);
-  }
-  return picked;
+  const candidates = itemList.map((entry) => ({ id: ProgressManager.getQuestionId(mode, entry.sourceGrade, itemText(entry)), entry }));
+  const now = Date.now();
+  const due = candidates
+    .map((c) => ({ c, stats: ProgressManager.getQuestionStats(c.id) }))
+    .filter(({ stats }) => stats.seen > 0 && (stats.dueAt || 0) <= now)
+    .sort((a, b) => (a.stats.dueAt || 0) - (b.stats.dueAt || 0))
+    .slice(0, count)
+    .map(({ c }) => c);
+  const rest = candidates.filter((c) => !due.includes(c));
+
+  const picked = [...due];
+  [rest.filter((c) => !ProgressManager.isSeen(c.id)), rest.filter((c) => ProgressManager.isSeen(c.id))].forEach((pool) => {
+    while (picked.length < count && pool.length > 0) {
+      const choice = QuestionSelector.select(pool);
+      if (!choice) break;
+      picked.push(choice);
+      pool.splice(pool.findIndex((c) => c.id === choice.id), 1);
+    }
+  });
+  return picked.map((c) => c.entry);
 }
 
 // Folds kana scripts, drops the okurigana dot and strips (han)dakuten so a
@@ -1610,10 +1624,12 @@ function addStrokeTraceDots(svg, paths) {
 // learner switches it off before the fetch resolves (the toggle handler
 // clears the element synchronously but doesn't bump renderGen, so myGen
 // alone wouldn't catch this).
-async function renderKanjiComposition(char, myGen) {
-  if (!SettingsManager.get('showComposition')) return;
+// `force` shows the parts after a miss even when the setting is off.
+async function renderKanjiComposition(char, myGen, force = false) {
+  const enabled = () => force || SettingsManager.get('showComposition');
+  if (!enabled()) return;
   const svgText = await fetchKanjivgSvg(char);
-  if (renderGen !== myGen || !SettingsManager.get('showComposition')) return;
+  if (renderGen !== myGen || !enabled()) return;
   const parts = parseKanjiComposition(svgText);
   if (parts.length === 0) return;
   // Same KANJI_PART_COLORS, same index — this line is the legend for the
@@ -1625,6 +1641,25 @@ async function renderKanjiComposition(char, myGen) {
     .map((part, i) => `<span style="color:${KANJI_PART_COLORS[i % KANJI_PART_COLORS.length]}">${escapeHtml(part)}</span>`)
     .join('<span class="composition-sep"> + </span>');
   el.quizComposition.classList.remove('hidden');
+}
+
+// A weak spot gets a clue before answering: one example that shows how the
+// kanji or word is used, without its reading. Kana in a kanji-mode example is
+// masked, because okurigana would pick out the right option. Reverse mode gets
+// none (the example would contain the answer) and sentence mode already has
+// its sentence.
+function renderClue(q, leech) {
+  el.quizClue.innerHTML = '';
+  el.quizClue.classList.add('hidden');
+  if (!leech || state.isLearn || !SettingsManager.get('showExamples')) return;
+  if (state.mode !== 'kanji' && state.mode !== 'word') return;
+  const example = q.examples?.[0];
+  if (!example) return;
+  const row = state.mode === 'word'
+    ? `<span class="ex-sentence-clue">${highlightTargetIn(example.sentence, q.text)}</span><span class="ex-gloss">${escapeHtml(example.translation || '')}</span>`
+    : `<span class="ex-word">${highlightTargetIn(example.word.replace(/[ぁ-ゖァ-ヺー]+/g, '〜'), q.text)}</span><span class="ex-gloss">${escapeHtml(example.gloss || '')}</span>`;
+  el.quizClue.innerHTML = `<div class="quiz-examples-label">ヒント<span>Clue</span></div><ul><li>${row}</li></ul>`;
+  el.quizClue.classList.remove('hidden');
 }
 
 function renderQuestion() {
@@ -1687,6 +1722,7 @@ function renderQuestion() {
   // more time on a stubborn kanji.
   const leech = ProgressManager.isLeech(ProgressManager.getQuestionId(state.mode, q.sourceGrade, q.text));
   el.quizLeechBadge.classList.toggle('hidden', !leech);
+  renderClue(q, leech);
   // See applyMeaningVisibility() for the show/hide rule (reverse/leech/Learn
   // always force it visible; forward quiz-mode questions honor the setting).
   applyMeaningVisibility();
@@ -2243,9 +2279,9 @@ function escapeHtml(s) {
 // or reverse mode (example words) or word mode (example sentences), q
 // carries examples data, and the setting is on. Shared by renderExamples
 // and handleAnswer's auto-advance delay.
-function hasVisibleExamples(q) {
+function hasVisibleExamples(q, force = false) {
   const examples = (state.mode === 'kanji' || state.mode === 'word' || state.mode === 'reverse') && Array.isArray(q.examples) ? q.examples : [];
-  return examples.length > 0 && SettingsManager.get('showExamples');
+  return examples.length > 0 && (force || SettingsManager.get('showExamples'));
 }
 
 // Renders the answer-reveal examples panel: example words for kanji and
@@ -2267,9 +2303,9 @@ function highlightTargetIn(text, target) {
   return `${escapeHtml(text.slice(0, start))}<span class="ex-target">${escapeHtml(text.slice(start, end))}</span>${escapeHtml(text.slice(end))}`;
 }
 
-function renderExamples(q) {
+function renderExamples(q, force = false) {
   const examples = (state.mode === 'kanji' || state.mode === 'word' || state.mode === 'reverse') && Array.isArray(q.examples) ? q.examples : [];
-  if (!hasVisibleExamples(q)) {
+  if (!hasVisibleExamples(q, force)) {
     el.quizExamples.innerHTML = '';
     el.quizExamples.classList.add('hidden');
     return;
@@ -2397,15 +2433,26 @@ function handleAnswer(selected, btnEl) {
   // Kanji and reverse mode reveal example words that use this kanji, and
   // word mode reveals an example sentence that uses this word, reinforcing
   // the reading the way a drill book's 熟語/例文 list does.
-  renderExamples(q);
+  renderExamples(q, !isCorrect);
+  el.quizClue.classList.add('hidden');
+  if (!isCorrect && state.mode === 'kanji') renderKanjiComposition(q.text, renderGen, true);
   state.lastAnswer = { selected, isCorrect };
   const similarShown = renderSimilar(q, selected, isCorrect);
 
   // q.sourceGrade, not state.grade — in review mode state.grade is null and
   // each question belongs to its own grade's progress record.
-  ProgressManager.recordAnswer(state.mode, q.sourceGrade, q.text, isCorrect, selected, latencyMs);
-  if (isCorrect) { state.score++; state.correctItems.push(q); }
-  else state.missed.push(q);
+  // A repeat within the round is practice only: a right answer seconds after
+  // seeing the reading says little, and must not clear the lapse.
+  if (!q.isRetry) {
+    ProgressManager.recordAnswer(state.mode, q.sourceGrade, q.text, isCorrect, selected, latencyMs);
+    if (isCorrect) { state.score++; state.correctItems.push(q); }
+    else state.missed.push(q);
+  }
+  // Ask a miss again three questions later (or at the end), until it is right.
+  if (!isCorrect) {
+    const retry = { ...q, options: shuffle(q.options), isRetry: true };
+    state.questions.splice(state.index + 4, 0, retry);
+  }
 
   renderDashboard();
 
@@ -2425,9 +2472,9 @@ function handleAnswer(selected, btnEl) {
     : state.mode === 'word' ? wordFullReading(q)
     : q.correctReading;
 
-  if (SettingsManager.get('autoAdvance')) {
-    // A wrong answer gets a longer pause than a correct one: that's the moment
-    // the revealed reading actually needs to be read. Length-adaptive so a long
+  // A miss always waits for the learner, even with auto-advance on.
+  if (SettingsManager.get('autoAdvance') && isCorrect) {
+    // Length-adaptive so a long
     // compound or sentence gets more time than a single short reading. Floored
     // to EXAMPLES_READ_MS when the example-word list is also on screen, since
     // that needs its own reading time the reading-length formula doesn't know
@@ -2514,7 +2561,8 @@ function showSummary() {
     return;
   }
 
-  el.summaryScore.innerHTML = `${state.score} / ${state.questions.length} 正解<span>Correct</span>`;
+  const asked = state.questions.filter((q) => !q.isRetry).length;
+  el.summaryScore.innerHTML = `${state.score} / ${asked} 正解<span>Correct</span>`;
   el.summaryMissed.innerHTML = '';
   if (state.missed.length > 0) {
     const heading = document.createElement('h3');
