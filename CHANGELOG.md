@@ -13,6 +13,17 @@ The version shown in the app's Settings → About panel is read from the latest
 entry below (see `loadAppVersion()` in `js/app.js`), so this file is the single
 source of truth for the app version.
 
+## [Unreleased]
+
+### Added
+- A missed question comes back three questions later, until answered right.
+- Weak spots in kanji and word mode show a clue before answering.
+
+### Changed
+- A wrong answer waits for つづける, even with auto-advance on, and shows the
+  kanji's parts and examples.
+- Due reviews are asked before new questions.
+
 ## [2026-12-20.1]
 
 ### Changed

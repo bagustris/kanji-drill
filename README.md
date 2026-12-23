@@ -100,6 +100,12 @@ The main concept is "how kanji is read in particular words" and "how to associat
   weak-spot marker appears — mirroring a teacher spending more time on a
   stubborn kanji. (The distractor engine already resurfaces your past wrong
   answers for the same item.)
+- **Relearning a miss** — a wrong answer waits for つづける (even with
+  auto-advance on) and shows the examples and, for kanji, its parts. The
+  question returns three questions later until answered right; repeats are
+  practice only and aren't recorded. Weak spots in kanji and word mode also get
+  a clue before answering: one example without its reading. Due reviews are
+  asked before new questions.
 - **Spaced repetition** — every kanji carries its own review interval that
   grows as you answer it correctly (1 → 2.5 → 6.25 → 15.6 days …) and resets
   when you miss it, so you spend your time on what you're about to forget
