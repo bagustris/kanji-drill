@@ -56,10 +56,13 @@ The main concept is "how kanji is read in particular words" and "how to associat
   short example is shown alongside the reading, reinforcing the answer the
   way a drill book would; the exact kanji/word being quizzed is picked out in
   red within it. What's shown depends on the mode: kanji and reverse mode
-  show a few common words that use that kanji (この漢字を使うことば), backed
-  by an `examples` field per kanji (curated from JMdict, backfilled from
-  [Kanji alive](https://kanjialive.com) where JMdict curation hasn't reached
-  yet — see `CREDITS.md`); word mode shows an example sentence that uses the
+  show up to two words in which that kanji has the reading just asked
+  (この漢字を使うことば), from `data/reading-examples.json`: the kanji's own
+  `examples` first (curated from JMdict and
+  [Kanji alive](https://kanjialive.com) — see `CREDITS.md`), then JMdict. It
+  is built by `scripts/build-reading-examples.py`, which splits each word kanji
+  by kanji and prints the few rare readings that have no word (those show no
+  example); Learn mode still lists all of a kanji's `examples`. Word mode shows an example sentence that uses the
   word (れい文), backed by an `examples: [{sentence, translation}]` field per
   word. Coverage is 100%: `augment-words.js` attaches a real example wherever
   a sentence's `target` matches (checked across every grade, then against
