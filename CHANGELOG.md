@@ -25,6 +25,16 @@ source of truth for the app version.
 - A weak spot clears only after correct first answers on 3 different days.
 - A new kanji waits for another day if a look-alike of it is new today.
 
+## [2026-12-26.1]
+
+### Added
+- Nearly every kanji reading now has example words, including grades 7–9.
+
+### Changed
+- Kanji and reverse quizzes show at most two example words, always using the
+  reading just asked.
+- つづける stays on screen after answering, without scrolling down.
+
 ## [2026-12-24.1]
 
 ### Added
