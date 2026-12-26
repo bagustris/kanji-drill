@@ -27,6 +27,7 @@ const CORE_ASSETS = [
   'js/learning/distractors/DistractorGenerator.js',
   'js/app.js',
   'data/reading-types.json',
+  'data/reading-examples.json',
   'vendor/kanji-data/kanji/kyoiku-grade1.json',
   'vendor/kanji-data/kanji/kyoiku-grade2.json',
   'vendor/kanji-data/kanji/kyoiku-grade3.json',

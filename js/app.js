@@ -779,6 +779,18 @@ function examplesForReading(examples, reading) {
   });
 }
 
+// Example words for a quiz reveal: at most two, each using this kanji with
+// `reading` (as written in the grade file). data/reading-examples.json already
+// holds exactly those, checked kanji by kanji; the looser filter above only
+// steps in when that file didn't load.
+const MAX_QUIZ_EXAMPLES = 2;
+function quizExamples(target, reading) {
+  const examples = target.readingExamples
+    ? target.readingExamples[reading] || []
+    : examplesForReading(target.examples, reading);
+  return examples.slice(0, MAX_QUIZ_EXAMPLES);
+}
+
 // Bare-kanji quizzes (forward and reverse) ask one reading per kanji — the
 // first one listed (虫 むし, 本 ほん). Quizzing a rare one in isolation
 // (虫 ちゅう, 本 もと) makes the kanji harder to learn; the rest are still shown
@@ -928,7 +940,7 @@ function buildKanjiQuestion(target, itemList) {
     correctReading,
     readingType,
     options: shuffle([correctReading, ...distractors]),
-    examples: examplesForReading(target.examples, correctReading),
+    examples: quizExamples(target, correctReading),
   };
 }
 
@@ -1006,7 +1018,7 @@ function buildReverseQuestion(target, itemList) {
     // same example words are available and reinforce the same kanji -> word
     // association, now shown after the correct kanji has been revealed —
     // limited to words using the reading that was prompted.
-    examples: examplesForReading(target.examples, reading),
+    examples: quizExamples(target, primaryReading(target)),
   };
 }
 
@@ -1087,26 +1099,31 @@ function fetchGradeFile(mode, grade) {
   return rawDataCache.get(key);
 }
 
-// 音/訓 tag per reading (data/reading-types.json, built by
-// scripts/build-reading-types.py). Optional: if it fails to load, kanji mode
-// falls back to untyped single-reading questions.
-let readingTypesPromise = null;
-function loadReadingTypes() {
-  if (!readingTypesPromise) {
-    // Not cached on failure, so the next loadData() retries instead of leaving
-    // kanji mode untyped for the whole session. Bounded by a timeout so a
-    // stalled request can't hold up starting a round; any failure (HTTP error,
-    // bad JSON, JSON null, timeout) just means untyped questions.
+// Generated data that kanji/reverse mode can do without. Resolves to {} on any
+// failure (HTTP error, bad JSON, JSON null, timeout). Not cached on failure, so
+// the next loadData() retries. Bounded by a timeout so a stalled request can't
+// hold up starting a round.
+const optionalDataCache = new Map();
+function loadOptionalData(url) {
+  if (!optionalDataCache.has(url)) {
     const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 5000));
-    readingTypesPromise = Promise.race([
-      fetch('data/reading-types.json').then((res) => { if (!res.ok) throw new Error('reading-types'); return res.json(); }),
+    optionalDataCache.set(url, Promise.race([
+      fetch(url).then((res) => { if (!res.ok) throw new Error(url); return res.json(); }),
       timeout,
     ])
-      .then((data) => { if (!data || typeof data !== 'object') throw new Error('reading-types'); return data; })
-      .catch(() => { readingTypesPromise = null; return {}; });
+      .then((data) => { if (!data || typeof data !== 'object') throw new Error(url); return data; })
+      .catch(() => { optionalDataCache.delete(url); return {}; }));
   }
-  return readingTypesPromise;
+  return optionalDataCache.get(url);
 }
+
+// 音/訓 tag per reading (built by scripts/build-reading-types.py). Without it,
+// kanji mode falls back to untyped single-reading questions.
+const loadReadingTypes = () => loadOptionalData('data/reading-types.json');
+
+// { kanji: { reading: [{ word, reading, gloss }, ...] } }, at most two words per
+// reading (built by scripts/build-reading-examples.py). See quizExamples().
+const loadReadingExamples = () => loadOptionalData('data/reading-examples.json');
 
 // Look-alike kanji (data/similar-kanji.json, built by scripts/build-similar-kanji.py):
 // { kanji: [[neighbour, grade, shownReading, gloss, [readingCores]], ...] }.
@@ -1126,11 +1143,15 @@ function loadSimilarKanji() {
 async function loadData(mode, grade) {
   const entries = await fetchGradeFile(mode, grade);
   if (mode === 'kanji') loadSimilarKanji();
-  const types = mode === 'kanji' ? await loadReadingTypes() : {};
+  const [types, readingExamples] = await Promise.all([
+    mode === 'kanji' ? loadReadingTypes() : {},
+    mode === 'kanji' || mode === 'reverse' ? loadReadingExamples() : {},
+  ]);
   return entries.map((entry) => ({
     ...entry,
     sourceGrade: grade,
     readingTypes: mode === 'kanji' ? types[entry.kanji] : undefined,
+    readingExamples: readingExamples[entry.kanji],
     // Sentence and word answers only quiz the kanji's own reading — the
     // okurigana is already written out on screen (in the sentence, or in
     // the word's own text), so options drop it. See coreReading()/

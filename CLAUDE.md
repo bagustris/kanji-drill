@@ -151,6 +151,10 @@ add its `<script>` tag before `js/app.js`, point the relevant `Config.js` at
 it — no changes needed to `QuestionSelector.js` / `DistractorGenerator.js`
 themselves.
 
+Quiz reveals in kanji/reverse mode show at most two example words, each using the asked reading
+(`quizExamples()`), from `data/reading-examples.json`, keyed by the reading exactly as in the grade file.
+Re-run `python3 scripts/build-reading-examples.py ~/JMdict_e` when the submodule's grade files change.
+
 ### Stroke-order animation (kanji mode)
 
 `renderKanjiPrompt()` in `app.js` picks between an animated KanjiVG

@@ -13,6 +13,16 @@ The version shown in the app's Settings → About panel is read from the latest
 entry below (see `loadAppVersion()` in `js/app.js`), so this file is the single
 source of truth for the app version.
 
+## [Unreleased]
+
+### Added
+- Nearly every kanji reading now has example words, including grades 7–9.
+
+### Changed
+- Kanji and reverse quizzes show at most two example words, always using the
+  reading just asked.
+- つづける stays on screen after answering, without scrolling down.
+
 ## [2026-12-24.1]
 
 ### Added
