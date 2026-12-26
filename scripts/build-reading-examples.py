@@ -20,6 +20,11 @@ if len(sys.argv) < 2:
     sys.exit(__doc__)
 K = (sys.argv[2] if len(sys.argv) > 2 else 'vendor/kanji-data') + '/kanji/'
 MAX_EXAMPLES = 2
+# Glosses the sources get wrong: the grade file gives 空く the meaning of 開く, and
+# JMdict's notes tie the main sense of もと to 元, though 本 has it too, and leave
+# 併せる with the main sense of 合わせる.
+GLOSS_FIX = {('空く', 'あく'): 'to become empty; to become vacant', ('本', 'もと'): 'origin; source',
+             ('併せる', 'あわせる'): 'to combine; to unite'}
 
 fold = lambda s: ''.join(chr(ord(c) - 0x60) if 'ァ' <= c <= 'ヶ' else c for c in s)
 is_kanji = lambda c: '\u3400' <= c <= '\u9fff' or c > '\U00020000'
@@ -114,6 +119,34 @@ def tier(pri):
     return 1 if pri else 2
 
 
+def spellings_noted(sense):
+    """Spellings a sense's note ties it to: "esp. 空ける", "usu. written as 空く"."""
+    out = set()
+    for note in tags(sense, 's_inf'):
+        for m in re.finditer(r'\b(?:esp|usu|oft|often|usually|especially|only)\b\.?((?: (?:written|as|with))*) ?'
+                             r'([ぁ-ヿ㐀-鿿々]+(?:(?:, | or | and |/|・)[ぁ-ヿ㐀-鿿々]+)*)', note):
+            out.update(re.findall(r'[ぁ-ヺー㐀-鿿々]+', m.group(2)))
+    return out
+
+
+def sense_for(senses, word, reading, main, spellings):
+    """The first sense that holds for this spelling and reading, or None.
+    An entry can group spellings that differ in meaning (開ける, 空ける, 明ける)."""
+    usable = []
+    for sense in senses:
+        stagk, stagr = tags(sense, 'stagk'), tags(sense, 'stagr')
+        if (stagk and word not in stagk) or (stagr and reading not in stagr):
+            continue
+        noted = spellings_noted(sense) & spellings
+        if not noted or word in noted:
+            usable.append((word in noted, sense))
+    # A secondary spelling is best described by the sense whose note names it. A stagk
+    # restriction alone is no such sign: it often marks a niche sense (眼, in go).
+    if not main:
+        usable.sort(key=lambda u: not u[0])
+    return usable[0][1] if usable else None
+
+
 by_kanji = defaultdict(list)
 best_tier = {}  # word -> commonness of its most common reading
 xml = open(sys.argv[1], encoding='utf-8').read()
@@ -123,24 +156,26 @@ for m in re.finditer(r'<entry>(.*?)</entry>', xml, re.S):
     rebs = [b for b in re.findall(r'<r_ele>(.*?)</r_ele>', entry, re.S) if not BAD_REB.search(b)][:2]
     if not kebs or not rebs:
         continue
-    first = re.search(r'<sense>(.*?)</sense>', entry, re.S).group(1)
-    glosses = tags(first, 'gloss')
-    if BAD_SENSE.search(first) or not glosses or BAD_GLOSS.search(' '.join(glosses)):
-        continue
-    kana_usually = '&uk;' in first
-    gloss = glosses[0]
-    if len(glosses) > 1 and len(gloss) + len(glosses[1]) < 32:
-        gloss += '; ' + glosses[1]
-    if len(gloss) > 60:
-        continue
+    senses = re.findall(r'<sense>(.*?)</sense>', entry, re.S)
+    spellings = {tags(b, 'keb')[0] for b in kebs}
     for ki, kb in enumerate(kebs):
         word = tags(kb, 'keb')[0]
         for ri, rb in enumerate(rebs):
             restr = tags(rb, 're_restr')
             if restr and word not in restr:
                 continue
+            sense = sense_for(senses, word, tags(rb, 'reb')[0], ki == 0, spellings)
+            glosses = tags(sense, 'gloss') if sense else []
+            if not glosses or BAD_SENSE.search(sense) or BAD_GLOSS.search(' '.join(glosses)):
+                continue
+            kana_usually = '&uk;' in sense
+            gloss = glosses[0]
+            if len(glosses) > 1 and len(gloss) + len(glosses[1]) < 32:
+                gloss += '; ' + glosses[1]
+            if len(gloss) > 60:
+                continue
             kp, rp = tags(kb, 'ke_pri'), tags(rb, 're_pri')
-            t = 3 if LAST_RESORT.search(first + kb) else tier(set(kp) & set(rp))
+            t = 3 if LAST_RESORT.search(sense + kb) else tier(set(kp) & set(rp))
             best_tier[word] = min(t, best_tier.get(word, 3))
             nf = min([int(p[2:]) for p in kp if p.startswith('nf')] or [99])
             for c in set(plain(word)):
@@ -181,7 +216,8 @@ for g, e in entries:
             if rank[0] >= 2 and picked:
                 break
             if len(picked) < MAX_EXAMPLES and word not in [p['word'] for p in picked]:
-                picked.append({'word': word, 'reading': reading, 'gloss': gloss})
+                picked.append({'word': word, 'reading': reading,
+                               'gloss': GLOSS_FIX.get((word, reading), gloss)})
         counts[len(picked)] += 1
         if picked:
             found[r] = picked
