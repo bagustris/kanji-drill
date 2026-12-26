@@ -1753,6 +1753,10 @@ function renderQuestion() {
   // more time on a stubborn kanji.
   const leech = ProgressManager.isLeech(ProgressManager.getQuestionId(state.mode, q.sourceGrade, q.text));
   el.quizLeechBadge.classList.toggle('hidden', !leech);
+  if (leech) {
+    const { days, needed } = ProgressManager.getWeakProgress(ProgressManager.getQuestionId(state.mode, q.sourceGrade, q.text));
+    el.quizLeechBadge.querySelector('span').textContent = `Weak spot · ${days}/${needed} days`;
+  }
   renderClue(q, leech);
   // See applyMeaningVisibility() for the show/hide rule (reverse/leech/Learn
   // always force it visible; forward quiz-mode questions honor the setting).
