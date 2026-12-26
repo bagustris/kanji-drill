@@ -34,6 +34,14 @@
     </div>
 
     <div class="settings-row">
+      <span class="settings-row-label" id="setting-recall-first-label">思い出してから選ぶ<span>Recall before seeing choices</span></span>
+      <label class="switch">
+        <input type="checkbox" id="setting-recall-first" aria-labelledby="setting-recall-first-label">
+        <span class="switch-slider"></span>
+      </label>
+    </div>
+
+    <div class="settings-row">
       <span class="settings-row-label" id="setting-show-examples-label">答えた後に例を表示<span>Show example after answering</span></span>
       <label class="switch">
         <input type="checkbox" id="setting-show-examples" aria-labelledby="setting-show-examples-label">
@@ -200,6 +208,7 @@
       <p id="quiz-meaning" class="quiz-meaning"></p>
       <p id="quiz-instruction" class="quiz-instruction">正しい読み方は？<span>Choose the correct reading</span></p>
       <div id="quiz-clue" class="quiz-examples hidden"></div>
+      <button id="quiz-recall" class="primary-btn quiz-recall hidden" type="button">見る<span>Recall it first, then tap to see the choices</span></button>
       <div id="quiz-options" class="quiz-options"></div>
       <div id="quiz-answer-reveal" class="quiz-answer-reveal hidden"></div>
       <div id="quiz-grade-buttons" class="quiz-grade-buttons hidden">

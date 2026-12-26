@@ -35,6 +35,9 @@ const state = {
   // performance.now() stamp taken when the current question finished
   // rendering; nulled once consumed so a re-render can't double-count.
   questionShownAt: null,
+  // Recall-first: time taken before tapping 見る, and when that tap happened.
+  recallMs: null,
+  revealedAt: 0,
   // Auto-advance (default off): after answering we either arm a timer or wait
   // for a user gesture. `advanceTimer` holds the pending auto-advance timeout
   // (cleared if the user advances first); `awaitingContinue` is true while a
@@ -63,6 +66,8 @@ const el = {
   quizComposition: document.getElementById('quiz-composition'),
   quizInstruction: document.getElementById('quiz-instruction'),
   quizOptions: document.getElementById('quiz-options'),
+  quizRecall: document.getElementById('quiz-recall'),
+  settingRecallFirst: document.getElementById('setting-recall-first'),
   quizAnswerReveal: document.getElementById('quiz-answer-reveal'),
   quizGradeButtons: document.getElementById('quiz-grade-buttons'),
   quizExamples: document.getElementById('quiz-examples'),
@@ -390,6 +395,14 @@ function initSettingsPanel() {
   el.settingShowMeaning.addEventListener('change', () => {
     SettingsManager.set('showMeaning', el.settingShowMeaning.checked);
     applyMeaningVisibility();
+  });
+
+  el.quizRecall.addEventListener('click', revealChoices);
+  el.settingRecallFirst.checked = SettingsManager.get('recallFirst');
+  el.settingRecallFirst.addEventListener('change', () => {
+    SettingsManager.set('recallFirst', el.settingRecallFirst.checked);
+    // Turning it off shows the choices now; turning it on starts next question.
+    if (!el.settingRecallFirst.checked && isRecalling()) revealChoices();
   });
 
   el.settingShowExamples.checked = SettingsManager.get('showExamples');
@@ -1662,8 +1675,26 @@ function renderClue(q, leech) {
   el.quizClue.classList.remove('hidden');
 }
 
+function isRecalling() {
+  return state.screen === 'quiz' && !el.quizRecall.classList.contains('hidden');
+}
+
+// Recall-first: the learner has tried, so show the choices. The answer time is
+// taken here, since it measures recall rather than picking from a list.
+function revealChoices() {
+  if (!isRecalling()) return;
+  const now = performance.now();
+  state.recallMs = state.questionShownAt === null ? null : now - state.questionShownAt;
+  state.revealedAt = now;
+  el.quizRecall.classList.add('hidden');
+  el.quizOptions.classList.remove('hidden');
+}
+
 function renderQuestion() {
   renderGen++;
+  state.recallMs = null;
+  state.revealedAt = 0;
+  el.quizRecall.classList.add('hidden');
   const q = state.questions[state.index];
   const isReverse = state.mode === 'reverse';
   // Cut off any reading still being spoken from the previous question's reveal
@@ -1793,9 +1824,17 @@ function renderQuestion() {
       // as markup.
       btn.append(badge, ...readingNodes(displayReading(q, option)));
       btn.dataset.reading = option;
-      btn.addEventListener('click', () => handleAnswer(option, btn));
+      // The choices appear where 見る was, so ignore the second half of a double tap.
+      btn.addEventListener('click', () => {
+        if (performance.now() - state.revealedAt < 300) return;
+        handleAnswer(option, btn);
+      });
       el.quizOptions.appendChild(btn);
     });
+    if (SettingsManager.get('recallFirst')) {
+      el.quizOptions.classList.add('hidden');
+      el.quizRecall.classList.remove('hidden');
+    }
   }
 
   // Reverse mode speaks the reading up front (it's already on screen, so this
@@ -1849,7 +1888,7 @@ function getNavGroups() {
     }
     return [
       { items: [el.btnQuit], cols: 1 },
-      { items: [...el.quizOptions.children], cols: 2 },
+      isRecalling() ? { items: [el.quizRecall], cols: 1 } : { items: [...el.quizOptions.children], cols: 2 },
     ];
   }
   if (state.screen === 'summary') {
@@ -1973,6 +2012,18 @@ document.addEventListener('keydown', (e) => {
       advanceQuestion();
     }
     return;
+  }
+
+  // Choices still hidden: Enter/Space/→ show them; number keys do nothing.
+  if (isRecalling()) {
+    if (e.key === '0') { el.btnQuit.click(); return; }
+    const onQuit = document.activeElement === el.btnQuit && (e.key === 'Enter' || e.key === ' ');
+    if (!onQuit && (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowRight')) {
+      e.preventDefault();
+      revealChoices();
+      return;
+    }
+    if (!ARROW_DELTAS[e.key]) return;
   }
 
   if (ARROW_DELTAS[e.key]) {
@@ -2416,7 +2467,8 @@ function handleAnswer(selected, btnEl) {
   const q = state.questions[state.index];
   const isCorrect = selected === q.correctReading;
 
-  const latencyMs = state.questionShownAt === null ? null : performance.now() - state.questionShownAt;
+  const latencyMs = state.recallMs !== null ? state.recallMs
+    : state.questionShownAt === null ? null : performance.now() - state.questionShownAt;
   state.questionShownAt = null;
 
   [...el.quizOptions.children].forEach((btn) => {

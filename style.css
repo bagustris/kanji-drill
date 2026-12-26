@@ -1034,6 +1034,10 @@ html, body {
 
 .quiz-options.hidden { display: none; }
 
+/* Shown instead of the choices until the learner has tried to recall. */
+.quiz-recall { width: 100%; }
+.quiz-recall.hidden { display: none; }
+
 /* The explicit manual-continue control shown after answering when automatic
    advance is off. */
 .quiz-continue {
