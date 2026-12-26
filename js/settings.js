@@ -24,11 +24,13 @@ const SettingsManager = (() => {
   // (e.g. 林 -> 木 + 木) parsed from the same KanjiVG file stroke order
   // already fetches — see parseKanjiComposition/renderKanjiComposition in
   // app.js. Kanji with no useful top-level decomposition show nothing.
+  // recallFirst defaults to true: the four choices stay hidden until the
+  // learner taps 見る, so the reading is recalled before it can be recognised.
   // studyMode defaults to 'quiz': grade buttons and cumulative review launch
   // the MCQ quiz. Switching to 'learn' in Settings makes those same buttons
   // launch flashcard sessions instead — a single global switch rather than a
   // second button cluttering every grade tile.
-  const DEFAULTS = { showMeaning: true, roundSize: 10, playAudio: false, autoAdvance: true, showExamples: true, strokeAnimation: true, showComposition: true, studyMode: 'quiz' };
+  const DEFAULTS = { showMeaning: true, roundSize: 10, playAudio: false, autoAdvance: true, showExamples: true, strokeAnimation: true, showComposition: true, studyMode: 'quiz', recallFirst: true };
 
   function load() {
     try {

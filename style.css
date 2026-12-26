@@ -1034,6 +1034,10 @@ html, body {
 
 .quiz-options.hidden { display: none; }
 
+/* Shown instead of the choices until the learner has tried to recall. */
+.quiz-recall { width: 100%; }
+.quiz-recall.hidden { display: none; }
+
 /* The explicit manual-continue control shown after answering when automatic
    advance is off. Sticky: while the reveal runs past the bottom of the screen
    the button stays pinned there, and it settles into its own place at the end
@@ -1218,6 +1222,11 @@ html, body {
 /* Weak-spot clue shown before answering. */
 #quiz-clue { margin-bottom: 0.8rem; }
 .ex-sentence-clue { flex-basis: 100%; font-size: 1.15rem; }
+.ex-hook { flex-basis: 100%; }
+
+#quiz-hook.hidden { display: none; }
+.quiz-hook-input { box-sizing: border-box; width: 100%; resize: vertical; font: inherit; font-size: 1rem; color: var(--fg); background: transparent; border: 1px solid var(--muted); border-radius: 8px; padding: 0.5rem; }
+.quiz-hook-input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 /* "Weak spot" marker for a leech (a kanji the learner keeps missing). Subtle,
    amber, and self-explaining — signals the meaning is being shown as extra

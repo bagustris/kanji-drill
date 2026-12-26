@@ -3,7 +3,9 @@
 // in the browser, not the deployment).
 // Shape: { version, lastUpdated, grades: { [gradeKey]: {answered, correct} },
 //          questions: { [questionId]: {seen, correct, wrong, lastSeen, lastCorrect,
-//                                      confusions, interval, dueAt, latencies} },
+//                                      confusions, interval, dueAt, latencies,
+//                                      firstDay, weak, cleared, missDay, goodDays} },
+//          hooks: { [kanji or word]: learner's own memory story },
 //          history: [isCorrect, ...] } (most recent last, capped length)
 
 const ProgressManager = (() => {
@@ -45,7 +47,7 @@ const ProgressManager = (() => {
   }
 
   function emptyProgress() {
-    return { version: VERSION, lastUpdated: null, grades: {}, questions: {}, history: [] };
+    return { version: VERSION, lastUpdated: null, grades: {}, questions: {}, hooks: {}, history: [] };
   }
 
   // Defensive shaping: older stored blobs may predate any of these keys, so
@@ -57,6 +59,7 @@ const ProgressManager = (() => {
       lastUpdated: parsed.lastUpdated || null,
       grades: parsed.grades || {},
       questions: parsed.questions || {},
+      hooks: parsed.hooks || {},
       history: parsed.history || [],
     };
   }
@@ -120,6 +123,10 @@ const ProgressManager = (() => {
   // has no "which wrong option did you pick" to record, so selectedReading is
   // simply omitted there).
   function bumpCounters(qStat, isCorrect, selectedReading) {
+    // Judged before the counters move, so older data keeps its weak spots.
+    const wasWeak = isWeakStat(qStat);
+    const today = dayKey();
+    if (qStat.seen === 0) qStat.firstDay = today;
     qStat.seen += 1;
     if (isCorrect) {
       qStat.correct += 1;
@@ -132,6 +139,47 @@ const ProgressManager = (() => {
     }
     qStat.lastSeen = Date.now();
     qStat.lastCorrect = isCorrect;
+    updateWeak(qStat, wasWeak, isCorrect, today);
+  }
+
+  // Calendar day in the learner's own time zone.
+  function dayKey() {
+    return new Date().toDateString();
+  }
+
+  // A weak spot (にがて / leech) starts when a question has been seen often
+  // enough to be a pattern yet is right less than half the time. It ends only
+  // after a correct first answer on WEAK_EXIT_DAYS different days with no miss
+  // between them — accuracy alone would let one good sitting clear it.
+  const LEECH_MIN_SEEN = 3;
+  const LEECH_MAX_ACCURACY = 0.5;
+  const WEAK_EXIT_DAYS = 3;
+
+  function meetsLeechRule(stats) {
+    return stats.seen >= LEECH_MIN_SEEN && stats.correct / stats.seen < LEECH_MAX_ACCURACY;
+  }
+
+  // `weak` is absent in data saved before it existed; fall back to accuracy.
+  function isWeakStat(stats) {
+    return typeof stats.weak === 'boolean' ? stats.weak : meetsLeechRule(stats);
+  }
+
+  // Called after the counters are bumped. A day that had a miss never counts.
+  function updateWeak(qStat, wasWeak, isCorrect, today) {
+    let weak = wasWeak;
+    const goodDays = Array.isArray(qStat.goodDays) ? qStat.goodDays : [];
+    if (!isCorrect) {
+      qStat.missDay = today;
+      qStat.goodDays = [];
+      qStat.cleared = false;
+    } else if (weak && qStat.missDay !== today && !goodDays.includes(today)) {
+      qStat.goodDays = [...goodDays, today];
+      weak = qStat.goodDays.length < WEAK_EXIT_DAYS;
+      qStat.cleared = !weak;
+    }
+    // Entry is judged after every answer (a third, correct try can still leave
+    // accuracy under half). A cleared spot needs a new miss to come back.
+    qStat.weak = weak || (!qStat.cleared && meetsLeechRule(qStat));
   }
 
   // Stamps the scheduler's chosen interval and the due date it implies.
@@ -224,6 +272,19 @@ const ProgressManager = (() => {
 
     save(progress);
     return qStat;
+  }
+
+  // The learner's own memory story for a kanji or word, shared by every mode.
+  // Kept when one grade's stats are reset (they wrote it); resetAll clears it.
+  function getHook(text) {
+    return readSnapshot().hooks[text] || '';
+  }
+
+  function setHook(text, value) {
+    const progress = load();
+    if (value.trim()) progress.hooks[text] = value;
+    else delete progress.hooks[text];
+    save(progress);
   }
 
   function reset(mode, grade) {
@@ -331,17 +392,26 @@ const ProgressManager = (() => {
     return stats.seen === 0 ? 0 : stats.correct / stats.seen;
   }
 
-  // A "leech": a question the learner keeps missing — seen enough times to be
-  // a pattern, yet still answered right less than half the time. It's the low
-  // end of the same accuracy scale mastery() uses (mastered = seen>=3 &
-  // acc>=0.9; a leech = seen>=3 & acc<0.5). Callers use it to give the item
+  // A "leech" — see the weak-spot rule above. Callers use it to give the item
   // extra scaffolding (e.g. always show its meaning) the way a teacher spends
   // more time on a stubborn kanji.
-  const LEECH_MIN_SEEN = 3;
-  const LEECH_MAX_ACCURACY = 0.5;
   function isLeech(id) {
-    const stats = getQuestionStats(id);
-    return stats.seen >= LEECH_MIN_SEEN && stats.correct / stats.seen < LEECH_MAX_ACCURACY;
+    return isWeakStat(getQuestionStats(id));
+  }
+
+  // The kanji (or words) this mode met for the first time today, in any grade.
+  function getFirstSeenToday(mode) {
+    const today = dayKey();
+    const idPrefix = new RegExp(`^${MODE_PREFIX[mode] || 'grade'}\\d+:`);
+    return Object.entries(readSnapshot().questions)
+      .filter(([id, stat]) => stat.firstDay === today && idPrefix.test(id))
+      .map(([id]) => id.slice(id.indexOf(':') + 1));
+  }
+
+  // { days, needed }: progress towards clearing a weak spot.
+  function getWeakProgress(id) {
+    const { goodDays } = getQuestionStats(id);
+    return { days: Array.isArray(goodDays) ? goodDays.length : 0, needed: WEAK_EXIT_DAYS };
   }
 
   // How many of this mode's questions are currently leeches — used to gate
@@ -462,6 +532,10 @@ const ProgressManager = (() => {
     getErrorRate,
     getMastery,
     isLeech,
+    getWeakProgress,
+    getFirstSeenToday,
+    getHook,
+    setHook,
     getLeechCount,
     getGradeStats,
     getGradeStatus,
