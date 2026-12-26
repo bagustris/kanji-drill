@@ -94,17 +94,25 @@ The main concept is "how kanji is read in particular words" and "how to associat
   > least 5 seconds (`EXAMPLES_READ_MS` in `js/app.js`) instead of the usual
   > reading-length-scaled delay, so there's time to skim the example before
   > the quiz moves on.
+- **Recall first (思い出してから選ぶ)** — the four choices stay hidden until you
+  tap 見る (or press Enter/Space/→), so you recall the answer before you can
+  recognise it. Answer time is measured up to that tap. On by default.
 - **Extra help on weak spots (にがて)** — a kanji you keep missing (seen ≥ 3
   times, right less than half) is flagged a *leech* and gets scaffolding: its
-  meaning is shown as a hint even when "show meaning" is off, and a small
-  weak-spot marker appears — mirroring a teacher spending more time on a
-  stubborn kanji. (The distractor engine already resurfaces your past wrong
-  answers for the same item.)
+  meaning is shown as a hint even when "show meaning" is off, and a weak-spot
+  marker appears. It stays flagged until your first answer is correct on 3
+  different days with no miss between.
+- **Memory hook (おぼえ方)** — after a miss in kanji, word or reverse mode, you
+  can write a one-line story. It is saved on your device, shown on the next
+  miss, and shown as a weak-spot clue with the answer's kana blanked out
+  (romaji is not blanked).
+- **Look-alikes apart** — two similar-looking kanji are not introduced on the
+  same day unless nothing else can fill the round.
 - **Relearning a miss** — a wrong answer waits for つづける (even with
   auto-advance on) and shows the examples and, for kanji, its parts. The
   question returns three questions later until answered right; repeats are
   practice only and aren't recorded. Weak spots in kanji and word mode also get
-  a clue before answering: one example without its reading. Due reviews are
+  a clue before answering: your memory hook and one example without its reading. Due reviews are
   asked before new questions.
 - **Spaced repetition** — every kanji carries its own review interval that
   grows as you answer it correctly (1 → 2.5 → 6.25 → 15.6 days …) and resets

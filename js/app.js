@@ -755,6 +755,20 @@ function allReadingsHTML(q) {
 // fork one kanji's history into two records.
 // Due reviews come first (most overdue first), then unseen questions, then the
 // rest. QuestionSelector ranks within the last two groups.
+// A new kanji waits for another day if a look-alike of it is also new (in this
+// round, or first seen today): meeting both at once invites mixing them up. It
+// is still used when nothing else can fill the round.
+function areLookAlikes(a, b) {
+  const lists = (x, y) => (similarKanji[x] || []).some(([neighbour]) => neighbour === y);
+  return lists(a, b) || lists(b, a);
+}
+
+function hasLookAlikeToday(entry, mode) {
+  const kanji = itemText(entry);
+  const neighbours = (similarKanji[kanji] || []).map(([neighbour, grade]) => [neighbour, grade]);
+  return neighbours.some(([neighbour, grade]) => ProgressManager.isFirstSeenToday(ProgressManager.getQuestionId(mode, grade, neighbour)));
+}
+
 function pickQuestions(itemList, mode, count) {
   const candidates = itemList.map((entry) => ({ id: ProgressManager.getQuestionId(mode, entry.sourceGrade, itemText(entry)), entry }));
   const now = Date.now();
@@ -767,14 +781,26 @@ function pickQuestions(itemList, mode, count) {
   const rest = candidates.filter((c) => !due.includes(c));
 
   const picked = [...due];
-  [rest.filter((c) => !ProgressManager.isSeen(c.id)), rest.filter((c) => ProgressManager.isSeen(c.id))].forEach((pool) => {
+  const apart = mode === 'kanji' || mode === 'reverse';
+  const fresh = rest.filter((c) => !ProgressManager.isSeen(c.id));
+  const newKanji = [];
+  const waiting = apart ? fresh.filter((c) => hasLookAlikeToday(c.entry, mode)) : [];
+  const fill = (pool, isNew) => {
     while (picked.length < count && pool.length > 0) {
       const choice = QuestionSelector.select(pool);
       if (!choice) break;
       picked.push(choice);
       pool.splice(pool.findIndex((c) => c.id === choice.id), 1);
+      if (!isNew || !apart) continue;
+      newKanji.push(itemText(choice.entry));
+      for (let i = pool.length - 1; i >= 0; i--) {
+        if (areLookAlikes(itemText(choice.entry), itemText(pool[i].entry))) waiting.push(...pool.splice(i, 1));
+      }
     }
-  });
+  };
+  fill(fresh.filter((c) => !waiting.includes(c)), true);
+  fill(rest.filter((c) => ProgressManager.isSeen(c.id)), false);
+  fill(waiting, false);
   return picked.map((c) => c.entry);
 }
 
@@ -1129,22 +1155,23 @@ function loadReadingTypes() {
 
 // Look-alike kanji (data/similar-kanji.json, built by scripts/build-similar-kanji.py):
 // { kanji: [[neighbour, grade, shownReading, gloss, [readingCores]], ...] }.
-// Purely optional and never awaited — shown on the bare-question reveal only, so
-// a slow or failed load just means no look-alike panel.
+// Used on the bare-question reveal and to keep new look-alikes apart. Optional:
+// loading gives up waiting after 3 seconds, and a failure just means neither.
 let similarKanji = {};
-let similarKanjiRequested = false;
+let similarKanjiPromise = null;
 function loadSimilarKanji() {
-  if (similarKanjiRequested) return;
-  similarKanjiRequested = true;
-  fetch('data/similar-kanji.json')
-    .then((res) => { if (!res.ok) throw new Error('similar-kanji'); return res.json(); })
-    .then((data) => { if (data && typeof data === 'object') similarKanji = data; })
-    .catch(() => { similarKanjiRequested = false; });
+  if (!similarKanjiPromise) {
+    similarKanjiPromise = fetch('data/similar-kanji.json')
+      .then((res) => { if (!res.ok) throw new Error('similar-kanji'); return res.json(); })
+      .then((data) => { if (data && typeof data === 'object') similarKanji = data; })
+      .catch(() => { similarKanjiPromise = null; });
+  }
+  return Promise.race([similarKanjiPromise, new Promise((resolve) => setTimeout(resolve, 3000))]);
 }
 
 async function loadData(mode, grade) {
   const entries = await fetchGradeFile(mode, grade);
-  if (mode === 'kanji') loadSimilarKanji();
+  if (mode === 'kanji' || mode === 'reverse') await loadSimilarKanji();
   const types = mode === 'kanji' ? await loadReadingTypes() : {};
   return entries.map((entry) => ({
     ...entry,

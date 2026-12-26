@@ -396,6 +396,10 @@ const ProgressManager = (() => {
     return isWeakStat(getQuestionStats(id));
   }
 
+  function isFirstSeenToday(id) {
+    return getQuestionStats(id).firstDay === dayKey();
+  }
+
   // { days, needed }: progress towards clearing a weak spot.
   function getWeakProgress(id) {
     const { goodDays } = getQuestionStats(id);
@@ -521,6 +525,7 @@ const ProgressManager = (() => {
     getMastery,
     isLeech,
     getWeakProgress,
+    isFirstSeenToday,
     getHook,
     setHook,
     getLeechCount,

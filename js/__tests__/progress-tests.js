@@ -48,3 +48,9 @@ answer('水', true);
 assert.equal(weak('水'), true);
 
 console.log('progress tests passed');
+
+answer('土', true);
+assert.equal(P.isFirstSeenToday(P.getQuestionId('kanji', 1, '土')), true);
+nextDay();
+assert.equal(P.isFirstSeenToday(P.getQuestionId('kanji', 1, '土')), false);
+console.log('first-seen day test passed');
