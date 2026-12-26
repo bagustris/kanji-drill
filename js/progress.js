@@ -5,6 +5,7 @@
 //          questions: { [questionId]: {seen, correct, wrong, lastSeen, lastCorrect,
 //                                      confusions, interval, dueAt, latencies,
 //                                      firstDay, weak, missDay, goodDays} },
+//          hooks: { [kanji or word]: learner's own memory story },
 //          history: [isCorrect, ...] } (most recent last, capped length)
 
 const ProgressManager = (() => {
@@ -46,7 +47,7 @@ const ProgressManager = (() => {
   }
 
   function emptyProgress() {
-    return { version: VERSION, lastUpdated: null, grades: {}, questions: {}, history: [] };
+    return { version: VERSION, lastUpdated: null, grades: {}, questions: {}, hooks: {}, history: [] };
   }
 
   // Defensive shaping: older stored blobs may predate any of these keys, so
@@ -58,6 +59,7 @@ const ProgressManager = (() => {
       lastUpdated: parsed.lastUpdated || null,
       grades: parsed.grades || {},
       questions: parsed.questions || {},
+      hooks: parsed.hooks || {},
       history: parsed.history || [],
     };
   }
@@ -267,6 +269,19 @@ const ProgressManager = (() => {
 
     save(progress);
     return qStat;
+  }
+
+  // The learner's own memory story for a kanji or word, shared by every mode.
+  // Kept when one grade's stats are reset (they wrote it); resetAll clears it.
+  function getHook(text) {
+    return readSnapshot().hooks[text] || '';
+  }
+
+  function setHook(text, value) {
+    const progress = load();
+    if (value.trim()) progress.hooks[text] = value;
+    else delete progress.hooks[text];
+    save(progress);
   }
 
   function reset(mode, grade) {
@@ -506,6 +521,8 @@ const ProgressManager = (() => {
     getMastery,
     isLeech,
     getWeakProgress,
+    getHook,
+    setHook,
     getLeechCount,
     getGradeStats,
     getGradeStatus,

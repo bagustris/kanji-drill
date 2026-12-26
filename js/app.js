@@ -67,6 +67,8 @@ const el = {
   quizInstruction: document.getElementById('quiz-instruction'),
   quizOptions: document.getElementById('quiz-options'),
   quizRecall: document.getElementById('quiz-recall'),
+  quizHook: document.getElementById('quiz-hook'),
+  quizHookInput: document.getElementById('quiz-hook-input'),
   settingRecallFirst: document.getElementById('setting-recall-first'),
   quizAnswerReveal: document.getElementById('quiz-answer-reveal'),
   quizGradeButtons: document.getElementById('quiz-grade-buttons'),
@@ -398,6 +400,10 @@ function initSettingsPanel() {
   });
 
   el.quizRecall.addEventListener('click', revealChoices);
+  el.quizHookInput.addEventListener('input', () => {
+    const q = state.questions[state.index];
+    if (q) ProgressManager.setHook(q.text, el.quizHookInput.value);
+  });
   el.settingRecallFirst.checked = SettingsManager.get('recallFirst');
   el.settingRecallFirst.addEventListener('change', () => {
     SettingsManager.set('recallFirst', el.settingRecallFirst.checked);
@@ -1656,23 +1662,51 @@ async function renderKanjiComposition(char, myGen, force = false) {
   el.quizComposition.classList.remove('hidden');
 }
 
-// A weak spot gets a clue before answering: one example that shows how the
-// kanji or word is used, without its reading. Kana in a kanji-mode example is
-// masked, because okurigana would pick out the right option. Reverse mode gets
-// none (the example would contain the answer) and sentence mode already has
-// its sentence.
+// A weak spot gets a clue before answering: the learner's own memory hook, and
+// one example that shows how the kanji or word is used, without its reading.
+// Kana in a kanji-mode example is masked, because okurigana would pick out the
+// right option. Reverse mode gets none (both would contain the answer) and
+// sentence mode already has its sentence.
 function renderClue(q, leech) {
   el.quizClue.innerHTML = '';
   el.quizClue.classList.add('hidden');
-  if (!leech || state.isLearn || !SettingsManager.get('showExamples')) return;
+  if (!leech || state.isLearn) return;
   if (state.mode !== 'kanji' && state.mode !== 'word') return;
-  const example = q.examples?.[0];
-  if (!example) return;
-  const row = state.mode === 'word'
-    ? `<span class="ex-sentence-clue">${highlightTargetIn(example.sentence, q.text)}</span><span class="ex-gloss">${escapeHtml(example.translation || '')}</span>`
-    : `<span class="ex-word">${highlightTargetIn(example.word.replace(/[ぁ-ゖァ-ヺー]+/g, '〜'), q.text)}</span><span class="ex-gloss">${escapeHtml(example.gloss || '')}</span>`;
-  el.quizClue.innerHTML = `<div class="quiz-examples-label">ヒント<span>Clue</span></div><ul><li>${row}</li></ul>`;
+  const rows = [];
+  const hook = ProgressManager.getHook(q.text);
+  if (hook) rows.push(`<span class="ex-hook">${escapeHtml(maskReading(hook, q))}</span>`);
+  const example = SettingsManager.get('showExamples') ? q.examples?.[0] : null;
+  if (example) {
+    rows.push(state.mode === 'word'
+      ? `<span class="ex-sentence-clue">${highlightTargetIn(example.sentence, q.text)}</span><span class="ex-gloss">${escapeHtml(example.translation || '')}</span>`
+      : `<span class="ex-word">${highlightTargetIn(example.word.replace(/[ぁ-ゖァ-ヺー]+/g, '〜'), q.text)}</span><span class="ex-gloss">${escapeHtml(example.gloss || '')}</span>`);
+  }
+  if (rows.length === 0) return;
+  el.quizClue.innerHTML = `<div class="quiz-examples-label">ヒント<span>Clue</span></div><ul>${rows.map((row) => `<li>${row}</li>`).join('')}</ul>`;
   el.quizClue.classList.remove('hidden');
+}
+
+// Blanks the answer's reading, in either kana script, out of a memory hook.
+function maskReading(hook, q) {
+  const fold = (text) => text.replace(/[\u30A1-\u30F6]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60));
+  const parts = [q.correctReading.replace(/\./g, ''), q.correctReading.split('.')[0]];
+  let masked = hook;
+  parts.filter(Boolean).forEach((part) => {
+    const needle = fold(part);
+    let at = fold(masked).indexOf(needle);
+    while (at !== -1) {
+      masked = masked.slice(0, at) + '〜' + masked.slice(at + needle.length);
+      at = fold(masked).indexOf(needle);
+    }
+  });
+  return masked;
+}
+
+// After a miss: the learner reads or writes a story for this kanji or word.
+function renderHook(q) {
+  if (state.mode === 'sentence') return;
+  el.quizHookInput.value = ProgressManager.getHook(q.text);
+  el.quizHook.classList.remove('hidden');
 }
 
 function isRecalling() {
@@ -1687,6 +1721,7 @@ function revealChoices() {
   state.recallMs = state.questionShownAt === null ? null : now - state.questionShownAt;
   state.revealedAt = now;
   el.quizRecall.classList.add('hidden');
+  el.quizHook.classList.add('hidden');
   el.quizOptions.classList.remove('hidden');
 }
 
@@ -1969,6 +2004,16 @@ const ARROW_DELTAS = {
 document.addEventListener('keydown', (e) => {
   if (isSettingsOpen()) {
     if (e.key === 'Escape') closeSettings();
+    return;
+  }
+
+  // Typing a memory hook must not trigger any quiz shortcut. Enter finishes it,
+  // unless an IME is still composing the kana.
+  if (e.target === el.quizHookInput) {
+    if (!e.isComposing && e.keyCode !== 229 && (e.key === 'Enter' || e.key === 'Escape')) {
+      e.preventDefault();
+      el.quizHookInput.blur();
+    }
     return;
   }
 
@@ -2493,6 +2538,7 @@ function handleAnswer(selected, btnEl) {
   el.quizClue.classList.add('hidden');
   if (!isCorrect && state.mode === 'kanji') renderKanjiComposition(q.text, renderGen, true);
   state.lastAnswer = { selected, isCorrect };
+  if (!isCorrect) renderHook(q);
   const similarShown = renderSimilar(q, selected, isCorrect);
 
   // q.sourceGrade, not state.grade — in review mode state.grade is null and

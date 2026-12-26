@@ -1217,6 +1217,11 @@ html, body {
 /* Weak-spot clue shown before answering. */
 #quiz-clue { margin-bottom: 0.8rem; }
 .ex-sentence-clue { flex-basis: 100%; font-size: 1.15rem; }
+.ex-hook { flex-basis: 100%; }
+
+#quiz-hook.hidden { display: none; }
+.quiz-hook-input { box-sizing: border-box; width: 100%; resize: vertical; font: inherit; font-size: 1rem; color: var(--fg); background: transparent; border: 1px solid var(--muted); border-radius: 8px; padding: 0.5rem; }
+.quiz-hook-input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 /* "Weak spot" marker for a leech (a kanji the learner keeps missing). Subtle,
    amber, and self-explaining — signals the meaning is being shown as extra
