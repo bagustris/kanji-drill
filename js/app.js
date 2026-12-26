@@ -763,12 +763,6 @@ function areLookAlikes(a, b) {
   return lists(a, b) || lists(b, a);
 }
 
-function hasLookAlikeToday(entry, mode) {
-  const kanji = itemText(entry);
-  const neighbours = (similarKanji[kanji] || []).map(([neighbour, grade]) => [neighbour, grade]);
-  return neighbours.some(([neighbour, grade]) => ProgressManager.isFirstSeenToday(ProgressManager.getQuestionId(mode, grade, neighbour)));
-}
-
 function pickQuestions(itemList, mode, count) {
   const candidates = itemList.map((entry) => ({ id: ProgressManager.getQuestionId(mode, entry.sourceGrade, itemText(entry)), entry }));
   const now = Date.now();
@@ -784,7 +778,8 @@ function pickQuestions(itemList, mode, count) {
   const apart = mode === 'kanji' || mode === 'reverse';
   const fresh = rest.filter((c) => !ProgressManager.isSeen(c.id));
   const newKanji = [];
-  const waiting = apart ? fresh.filter((c) => hasLookAlikeToday(c.entry, mode)) : [];
+  const metToday = apart ? ProgressManager.getFirstSeenToday(mode) : [];
+  const waiting = fresh.filter((c) => metToday.some((kanji) => areLookAlikes(kanji, itemText(c.entry))));
   const fill = (pool, isNew) => {
     while (picked.length < count && pool.length > 0) {
       const choice = QuestionSelector.select(pool);
@@ -1748,7 +1743,6 @@ function revealChoices() {
   state.recallMs = state.questionShownAt === null ? null : now - state.questionShownAt;
   state.revealedAt = now;
   el.quizRecall.classList.add('hidden');
-  el.quizHook.classList.add('hidden');
   el.quizOptions.classList.remove('hidden');
 }
 
@@ -1757,6 +1751,8 @@ function renderQuestion() {
   state.recallMs = null;
   state.revealedAt = 0;
   el.quizRecall.classList.add('hidden');
+  el.quizHook.classList.add('hidden');
+  el.quizHookInput.value = '';
   const q = state.questions[state.index];
   const isReverse = state.mode === 'reverse';
   // Cut off any reading still being spoken from the previous question's reveal

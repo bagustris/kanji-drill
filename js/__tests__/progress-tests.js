@@ -49,8 +49,22 @@ assert.equal(weak('水'), true);
 
 console.log('progress tests passed');
 
+// A third, correct try can still leave accuracy under half.
+[false, false, true].forEach((ok) => answer('金', ok));
+assert.equal(weak('金'), true);
+
+// A cleared spot stays cleared on correct answers, even at low accuracy.
+for (let i = 0; i < 8; i++) answer('月', false);
+for (let i = 0; i < 3; i++) { nextDay(); answer('月', true); }
+assert.equal(weak('月'), false);
+nextDay(); answer('月', true);
+assert.equal(weak('月'), false);
+answer('月', false);
+assert.equal(weak('月'), true);
+
 answer('土', true);
-assert.equal(P.isFirstSeenToday(P.getQuestionId('kanji', 1, '土')), true);
+assert.ok(P.getFirstSeenToday('kanji').includes('土'));
+assert.equal(P.getFirstSeenToday('reverse').length, 0);
 nextDay();
-assert.equal(P.isFirstSeenToday(P.getQuestionId('kanji', 1, '土')), false);
+assert.equal(P.getFirstSeenToday('kanji').length, 0);
 console.log('first-seen day test passed');

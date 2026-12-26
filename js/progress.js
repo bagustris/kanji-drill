@@ -4,7 +4,7 @@
 // Shape: { version, lastUpdated, grades: { [gradeKey]: {answered, correct} },
 //          questions: { [questionId]: {seen, correct, wrong, lastSeen, lastCorrect,
 //                                      confusions, interval, dueAt, latencies,
-//                                      firstDay, weak, missDay, goodDays} },
+//                                      firstDay, weak, cleared, missDay, goodDays} },
 //          hooks: { [kanji or word]: learner's own memory story },
 //          history: [isCorrect, ...] } (most recent last, capped length)
 
@@ -171,12 +171,15 @@ const ProgressManager = (() => {
     if (!isCorrect) {
       qStat.missDay = today;
       qStat.goodDays = [];
-      weak = weak || meetsLeechRule(qStat);
+      qStat.cleared = false;
     } else if (weak && qStat.missDay !== today && !goodDays.includes(today)) {
       qStat.goodDays = [...goodDays, today];
       weak = qStat.goodDays.length < WEAK_EXIT_DAYS;
+      qStat.cleared = !weak;
     }
-    qStat.weak = weak;
+    // Entry is judged after every answer (a third, correct try can still leave
+    // accuracy under half). A cleared spot needs a new miss to come back.
+    qStat.weak = weak || (!qStat.cleared && meetsLeechRule(qStat));
   }
 
   // Stamps the scheduler's chosen interval and the due date it implies.
@@ -396,8 +399,13 @@ const ProgressManager = (() => {
     return isWeakStat(getQuestionStats(id));
   }
 
-  function isFirstSeenToday(id) {
-    return getQuestionStats(id).firstDay === dayKey();
+  // The kanji (or words) this mode met for the first time today, in any grade.
+  function getFirstSeenToday(mode) {
+    const today = dayKey();
+    const idPrefix = new RegExp(`^${MODE_PREFIX[mode] || 'grade'}\\d+:`);
+    return Object.entries(readSnapshot().questions)
+      .filter(([id, stat]) => stat.firstDay === today && idPrefix.test(id))
+      .map(([id]) => id.slice(id.indexOf(':') + 1));
   }
 
   // { days, needed }: progress towards clearing a weak spot.
@@ -525,7 +533,7 @@ const ProgressManager = (() => {
     getMastery,
     isLeech,
     getWeakProgress,
-    isFirstSeenToday,
+    getFirstSeenToday,
     getHook,
     setHook,
     getLeechCount,
