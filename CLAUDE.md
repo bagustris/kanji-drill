@@ -155,6 +155,11 @@ Quiz reveals in kanji/reverse mode show at most two example words, each using th
 (`quizExamples()`), from `data/reading-examples.json`, keyed by the reading exactly as in the grade file.
 Re-run `python3 scripts/build-reading-examples.py ~/JMdict_e` when the submodule's grade files change.
 
+The parts line (`renderKanjiComposition()`) labels each part from `data/kanji-parts.json`. Meanings follow
+the `showMeaning` setting; the sound clue (a part sharing the asked reading) is only added once
+`state.lastAnswer` is set or in Learn mode, because it gives the answer away. Labels are hand-written in
+`scripts/build-kanji-parts.py`; re-run it when the submodule's grade or stroke-order files change.
+
 ### Stroke-order animation (kanji mode)
 
 `renderKanjiPrompt()` in `app.js` picks between an animated KanjiVG

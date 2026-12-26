@@ -989,6 +989,11 @@ html, body {
    being quizzed, so it sits alongside .quiz-meaning rather than looking like
    part of the answer. */
 .quiz-composition {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.2rem 0.5rem;
+  line-height: 1.25;
   color: var(--accent-ink);
   font-size: 1.7rem;
   font-weight: bold;
@@ -996,6 +1001,31 @@ html, body {
 }
 
 .quiz-composition.hidden { display: none; }
+
+/* One part of the kanji with its meaning, and its sound clue once answered. */
+.composition-part {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: 7rem;
+}
+
+.part-meaning,
+.part-sound {
+  font-size: 0.75rem;
+  font-weight: normal;
+}
+
+.part-meaning { color: var(--muted); }
+.hide-meanings .part-meaning { display: none; }
+.part-sound { font-weight: bold; }
+
+.part-sound span {
+  display: block;
+  font-size: 0.65rem;
+  font-weight: normal;
+  color: var(--muted);
+}
 
 /* De-emphasized against the colored component spans on either side of it —
    same relationship .reading-sep has to the readings it separates. */

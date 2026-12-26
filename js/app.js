@@ -282,7 +282,10 @@ function applyMeaningVisibility() {
   const isReverse = state.mode === 'reverse';
   const leech = q && ProgressManager.isLeech(ProgressManager.getQuestionId(state.mode, q.sourceGrade, q.text));
   const forceShow = isReverse || leech || state.isLearn;
-  el.quizMeaning.classList.toggle('hidden', !forceShow && !SettingsManager.get('showMeaning'));
+  const hidden = !forceShow && !SettingsManager.get('showMeaning');
+  el.quizMeaning.classList.toggle('hidden', hidden);
+  // The parts' meanings hint at the kanji's own, so they follow the same rule.
+  el.quizComposition.classList.toggle('hide-meanings', hidden);
 }
 
 // Resolves the tri-state playAudio preference (see settings.js): an explicit
@@ -452,8 +455,8 @@ function initSettingsPanel() {
   el.settingShowComposition.checked = SettingsManager.get('showComposition');
   el.settingShowComposition.addEventListener('change', () => {
     SettingsManager.set('showComposition', el.settingShowComposition.checked);
-    // Same safety as strokeAnimation above: components are structural, not
-    // the reading, so redrawing mid-question never gives anything away.
+    // Redrawing mid-question never gives the reading away: a part's sound
+    // clue is only added once the question has been answered.
     el.quizComposition.classList.add('hidden');
     el.quizComposition.textContent = '';
     if (state.screen === 'quiz' && state.mode === 'kanji') {
@@ -1165,6 +1168,11 @@ const loadReadingTypes = () => loadOptionalData('data/reading-types.json');
 // reading (built by scripts/build-reading-examples.py). See quizExamples().
 const loadReadingExamples = () => loadOptionalData('data/reading-examples.json');
 
+// Labels for a kanji's parts (built by scripts/build-kanji-parts.py):
+// { labels: {part: meaning}, exceptions: {kanji: {part: meaning}},
+//   sounds: {kanji: {part: [readings shared with the kanji]}} }.
+const loadKanjiParts = () => loadOptionalData('data/kanji-parts.json');
+
 // Look-alike kanji (data/similar-kanji.json, built by scripts/build-similar-kanji.py):
 // { kanji: [[neighbour, grade, shownReading, gloss, [readingCores]], ...] }.
 // Used on the bare-question reveal and to keep new look-alikes apart. Optional:
@@ -1687,21 +1695,32 @@ function addStrokeTraceDots(svg, paths) {
 // clears the element synchronously but doesn't bump renderGen, so myGen
 // alone wouldn't catch this).
 // `force` shows the parts after a miss even when the setting is off.
+// Each part carries its meaning. Once the answer is out, a part that shares the
+// reading just asked also shows it as a sound clue (青 セイ in 清) — never
+// before, since it would give the answer away.
 async function renderKanjiComposition(char, myGen, force = false) {
   const enabled = () => force || SettingsManager.get('showComposition');
   if (!enabled()) return;
-  const svgText = await fetchKanjivgSvg(char);
+  const [svgText, partData] = await Promise.all([fetchKanjivgSvg(char), loadKanjiParts()]);
   if (renderGen !== myGen || !enabled()) return;
   const parts = parseKanjiComposition(svgText);
   if (parts.length === 0) return;
+  const q = state.questions[state.index];
+  const answered = state.isLearn || state.lastAnswer !== null;
+  const labelHTML = (part) => {
+    const meaning = partData.exceptions?.[char]?.[part] ?? partData.labels?.[part];
+    const sound = answered && partData.sounds?.[char]?.[part]?.some((r) => toHiragana(r) === toHiragana(q.correctReading));
+    return (meaning ? `<span class="part-meaning">${escapeHtml(meaning)}</span>` : '')
+      + (sound ? `<span class="part-sound">${escapeHtml(state.isLearn ? q.correctReading : displayReading(q, q.correctReading))}<span>おなじ音 Same sound</span></span>` : '');
+  };
   // Same KANJI_PART_COLORS, same index — this line is the legend for the
   // colors colorizeKanjiComponents just applied to the glyph's own strokes.
   // The "+" separators are deliberately outside any colored span (plain
   // .quiz-composition color), mirroring how .reading-sep de-emphasizes a
   // separator against the content on either side of it.
   el.quizComposition.innerHTML = parts
-    .map((part, i) => `<span style="color:${KANJI_PART_COLORS[i % KANJI_PART_COLORS.length]}">${escapeHtml(part)}</span>`)
-    .join('<span class="composition-sep"> + </span>');
+    .map((part, i) => `<span class="composition-part" style="color:${KANJI_PART_COLORS[i % KANJI_PART_COLORS.length]}">${escapeHtml(part)}${labelHTML(part)}</span>`)
+    .join('<span class="composition-sep">+</span>');
   el.quizComposition.classList.remove('hidden');
 }
 
@@ -1794,6 +1813,7 @@ function renderQuestion() {
   // clear-then-repopulate shape quiz-examples uses a few lines down.
   el.quizComposition.classList.add('hidden');
   el.quizComposition.textContent = '';
+  state.lastAnswer = null;
   // Reverse prompts a reading (rendered through readingHTML so an okurigana
   // dot becomes the styled span); sentence highlights the target in its
   // sentence; word shows the bare word as-is (the reading, with its
@@ -1849,7 +1869,6 @@ function renderQuestion() {
   el.quizExamples.classList.add('hidden');
   el.quizSimilar.textContent = '';
   el.quizSimilar.classList.add('hidden');
-  state.lastAnswer = null;
   renderUsage(q);
 
   if (state.isLearn) {
@@ -2580,8 +2599,9 @@ function handleAnswer(selected, btnEl) {
   // the reading the way a drill book's 熟語/例文 list does.
   renderExamples(q, !isCorrect);
   el.quizClue.classList.add('hidden');
-  if (!isCorrect && state.mode === 'kanji') renderKanjiComposition(q.text, renderGen, true);
   state.lastAnswer = { selected, isCorrect };
+  // Redrawn after the answer to add the sound clue (and, on a miss, forced on).
+  if (state.mode === 'kanji') renderKanjiComposition(q.text, renderGen, !isCorrect);
   if (!isCorrect) renderHook(q);
   const similarShown = renderSimilar(q, selected, isCorrect);
 
