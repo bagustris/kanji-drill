@@ -34,6 +34,14 @@
     </div>
 
     <div class="settings-row">
+      <span class="settings-row-label" id="setting-recall-first-label">思い出してから選ぶ<span>Recall before seeing choices</span></span>
+      <label class="switch">
+        <input type="checkbox" id="setting-recall-first" aria-labelledby="setting-recall-first-label">
+        <span class="switch-slider"></span>
+      </label>
+    </div>
+
+    <div class="settings-row">
       <span class="settings-row-label" id="setting-show-examples-label">答えた後に例を表示<span>Show example after answering</span></span>
       <label class="switch">
         <input type="checkbox" id="setting-show-examples" aria-labelledby="setting-show-examples-label">
@@ -200,6 +208,7 @@
       <p id="quiz-meaning" class="quiz-meaning"></p>
       <p id="quiz-instruction" class="quiz-instruction">正しい読み方は？<span>Choose the correct reading</span></p>
       <div id="quiz-clue" class="quiz-examples hidden"></div>
+      <button id="quiz-recall" class="primary-btn quiz-recall hidden" type="button">見る<span>Recall it first, then tap to see the choices</span></button>
       <div id="quiz-options" class="quiz-options"></div>
       <div id="quiz-answer-reveal" class="quiz-answer-reveal hidden"></div>
       <div id="quiz-grade-buttons" class="quiz-grade-buttons hidden">
@@ -211,6 +220,10 @@
       <div id="quiz-examples" class="quiz-examples hidden"></div>
       <div id="quiz-similar" class="quiz-examples hidden"></div>
       <div id="quiz-usage" class="quiz-examples hidden"></div>
+      <div id="quiz-hook" class="quiz-examples hidden">
+        <label class="quiz-examples-label" for="quiz-hook-input">おぼえ方<span>Your memory hook</span></label>
+        <textarea id="quiz-hook-input" class="quiz-hook-input" rows="2" maxlength="160" enterkeyhint="done" placeholder="One-line story from its parts (saved on this device)"></textarea>
+      </div>
       <button id="quiz-continue" class="quiz-continue hidden" type="button">つづける →<span>タップ / Tap or press → Enter Space</span></button>
     </div>
   </section>

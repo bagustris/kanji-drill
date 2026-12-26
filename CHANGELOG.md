@@ -13,6 +13,18 @@ The version shown in the app's Settings → About panel is read from the latest
 entry below (see `loadAppVersion()` in `js/app.js`), so this file is the single
 source of truth for the app version.
 
+## [Unreleased]
+
+### Added
+- Recall first: the choices stay hidden until you tap 見る (setting, on by
+  default). Answer time is measured up to that tap.
+- A memory hook: after a miss, write your own story for the kanji or word. It
+  comes back on the next miss and as a weak-spot clue.
+
+### Changed
+- A weak spot clears only after correct first answers on 3 different days.
+- A new kanji waits for another day if a look-alike of it is new today.
+
 ## [2026-12-26.1]
 
 ### Added

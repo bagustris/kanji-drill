@@ -35,6 +35,9 @@ const state = {
   // performance.now() stamp taken when the current question finished
   // rendering; nulled once consumed so a re-render can't double-count.
   questionShownAt: null,
+  // Recall-first: time taken before tapping 見る, and when that tap happened.
+  recallMs: null,
+  revealedAt: 0,
   // Auto-advance (default off): after answering we either arm a timer or wait
   // for a user gesture. `advanceTimer` holds the pending auto-advance timeout
   // (cleared if the user advances first); `awaitingContinue` is true while a
@@ -63,6 +66,10 @@ const el = {
   quizComposition: document.getElementById('quiz-composition'),
   quizInstruction: document.getElementById('quiz-instruction'),
   quizOptions: document.getElementById('quiz-options'),
+  quizRecall: document.getElementById('quiz-recall'),
+  quizHook: document.getElementById('quiz-hook'),
+  quizHookInput: document.getElementById('quiz-hook-input'),
+  settingRecallFirst: document.getElementById('setting-recall-first'),
   quizAnswerReveal: document.getElementById('quiz-answer-reveal'),
   quizGradeButtons: document.getElementById('quiz-grade-buttons'),
   quizExamples: document.getElementById('quiz-examples'),
@@ -390,6 +397,18 @@ function initSettingsPanel() {
   el.settingShowMeaning.addEventListener('change', () => {
     SettingsManager.set('showMeaning', el.settingShowMeaning.checked);
     applyMeaningVisibility();
+  });
+
+  el.quizRecall.addEventListener('click', revealChoices);
+  el.quizHookInput.addEventListener('input', () => {
+    const q = state.questions[state.index];
+    if (q) ProgressManager.setHook(q.text, el.quizHookInput.value);
+  });
+  el.settingRecallFirst.checked = SettingsManager.get('recallFirst');
+  el.settingRecallFirst.addEventListener('change', () => {
+    SettingsManager.set('recallFirst', el.settingRecallFirst.checked);
+    // Turning it off shows the choices now; turning it on starts next question.
+    if (!el.settingRecallFirst.checked && isRecalling()) revealChoices();
   });
 
   el.settingShowExamples.checked = SettingsManager.get('showExamples');
@@ -736,6 +755,14 @@ function allReadingsHTML(q) {
 // fork one kanji's history into two records.
 // Due reviews come first (most overdue first), then unseen questions, then the
 // rest. QuestionSelector ranks within the last two groups.
+// A new kanji waits for another day if a look-alike of it is also new (in this
+// round, or first seen today): meeting both at once invites mixing them up. It
+// is still used when nothing else can fill the round.
+function areLookAlikes(a, b) {
+  const lists = (x, y) => (similarKanji[x] || []).some(([neighbour]) => neighbour === y);
+  return lists(a, b) || lists(b, a);
+}
+
 function pickQuestions(itemList, mode, count) {
   const candidates = itemList.map((entry) => ({ id: ProgressManager.getQuestionId(mode, entry.sourceGrade, itemText(entry)), entry }));
   const now = Date.now();
@@ -748,14 +775,27 @@ function pickQuestions(itemList, mode, count) {
   const rest = candidates.filter((c) => !due.includes(c));
 
   const picked = [...due];
-  [rest.filter((c) => !ProgressManager.isSeen(c.id)), rest.filter((c) => ProgressManager.isSeen(c.id))].forEach((pool) => {
+  const apart = mode === 'kanji' || mode === 'reverse';
+  const fresh = rest.filter((c) => !ProgressManager.isSeen(c.id));
+  const newKanji = [];
+  const metToday = apart ? ProgressManager.getFirstSeenToday(mode) : [];
+  const waiting = fresh.filter((c) => metToday.some((kanji) => areLookAlikes(kanji, itemText(c.entry))));
+  const fill = (pool, isNew) => {
     while (picked.length < count && pool.length > 0) {
       const choice = QuestionSelector.select(pool);
       if (!choice) break;
       picked.push(choice);
       pool.splice(pool.findIndex((c) => c.id === choice.id), 1);
+      if (!isNew || !apart) continue;
+      newKanji.push(itemText(choice.entry));
+      for (let i = pool.length - 1; i >= 0; i--) {
+        if (areLookAlikes(itemText(choice.entry), itemText(pool[i].entry))) waiting.push(...pool.splice(i, 1));
+      }
     }
-  });
+  };
+  fill(fresh.filter((c) => !waiting.includes(c)), true);
+  fill(rest.filter((c) => ProgressManager.isSeen(c.id)), false);
+  fill(waiting, false);
   return picked.map((c) => c.entry);
 }
 
@@ -1127,25 +1167,26 @@ const loadReadingExamples = () => loadOptionalData('data/reading-examples.json')
 
 // Look-alike kanji (data/similar-kanji.json, built by scripts/build-similar-kanji.py):
 // { kanji: [[neighbour, grade, shownReading, gloss, [readingCores]], ...] }.
-// Purely optional and never awaited — shown on the bare-question reveal only, so
-// a slow or failed load just means no look-alike panel.
+// Used on the bare-question reveal and to keep new look-alikes apart. Optional:
+// loading gives up waiting after 3 seconds, and a failure just means neither.
 let similarKanji = {};
-let similarKanjiRequested = false;
+let similarKanjiPromise = null;
 function loadSimilarKanji() {
-  if (similarKanjiRequested) return;
-  similarKanjiRequested = true;
-  fetch('data/similar-kanji.json')
-    .then((res) => { if (!res.ok) throw new Error('similar-kanji'); return res.json(); })
-    .then((data) => { if (data && typeof data === 'object') similarKanji = data; })
-    .catch(() => { similarKanjiRequested = false; });
+  if (!similarKanjiPromise) {
+    similarKanjiPromise = fetch('data/similar-kanji.json')
+      .then((res) => { if (!res.ok) throw new Error('similar-kanji'); return res.json(); })
+      .then((data) => { if (data && typeof data === 'object') similarKanji = data; })
+      .catch(() => { similarKanjiPromise = null; });
+  }
+  return Promise.race([similarKanjiPromise, new Promise((resolve) => setTimeout(resolve, 3000))]);
 }
 
 async function loadData(mode, grade) {
   const entries = await fetchGradeFile(mode, grade);
-  if (mode === 'kanji') loadSimilarKanji();
   const [types, readingExamples] = await Promise.all([
     mode === 'kanji' ? loadReadingTypes() : {},
     mode === 'kanji' || mode === 'reverse' ? loadReadingExamples() : {},
+    mode === 'kanji' || mode === 'reverse' ? loadSimilarKanji() : null,
   ]);
   return entries.map((entry) => ({
     ...entry,
@@ -1664,27 +1705,75 @@ async function renderKanjiComposition(char, myGen, force = false) {
   el.quizComposition.classList.remove('hidden');
 }
 
-// A weak spot gets a clue before answering: one example that shows how the
-// kanji or word is used, without its reading. Kana in a kanji-mode example is
-// masked, because okurigana would pick out the right option. Reverse mode gets
-// none (the example would contain the answer) and sentence mode already has
-// its sentence.
+// A weak spot gets a clue before answering: the learner's own memory hook, and
+// one example that shows how the kanji or word is used, without its reading.
+// Kana in a kanji-mode example is masked, because okurigana would pick out the
+// right option. Reverse mode gets none (both would contain the answer) and
+// sentence mode already has its sentence.
 function renderClue(q, leech) {
   el.quizClue.innerHTML = '';
   el.quizClue.classList.add('hidden');
-  if (!leech || state.isLearn || !SettingsManager.get('showExamples')) return;
+  if (!leech || state.isLearn) return;
   if (state.mode !== 'kanji' && state.mode !== 'word') return;
-  const example = q.examples?.[0];
-  if (!example) return;
-  const row = state.mode === 'word'
-    ? `<span class="ex-sentence-clue">${highlightTargetIn(example.sentence, q.text)}</span><span class="ex-gloss">${escapeHtml(example.translation || '')}</span>`
-    : `<span class="ex-word">${highlightTargetIn(example.word.replace(/[ぁ-ゖァ-ヺー]+/g, '〜'), q.text)}</span><span class="ex-gloss">${escapeHtml(example.gloss || '')}</span>`;
-  el.quizClue.innerHTML = `<div class="quiz-examples-label">ヒント<span>Clue</span></div><ul><li>${row}</li></ul>`;
+  const rows = [];
+  const hook = ProgressManager.getHook(q.text);
+  if (hook) rows.push(`<span class="ex-hook">${escapeHtml(maskReading(hook, q))}</span>`);
+  const example = SettingsManager.get('showExamples') ? q.examples?.[0] : null;
+  if (example) {
+    rows.push(state.mode === 'word'
+      ? `<span class="ex-sentence-clue">${highlightTargetIn(example.sentence, q.text)}</span><span class="ex-gloss">${escapeHtml(example.translation || '')}</span>`
+      : `<span class="ex-word">${highlightTargetIn(example.word.replace(/[ぁ-ゖァ-ヺー]+/g, '〜'), q.text)}</span><span class="ex-gloss">${escapeHtml(example.gloss || '')}</span>`);
+  }
+  if (rows.length === 0) return;
+  el.quizClue.innerHTML = `<div class="quiz-examples-label">ヒント<span>Clue</span></div><ul>${rows.map((row) => `<li>${row}</li>`).join('')}</ul>`;
   el.quizClue.classList.remove('hidden');
+}
+
+// Blanks the answer's reading, in either kana script, out of a memory hook.
+function maskReading(hook, q) {
+  const fold = (text) => text.replace(/[\u30A1-\u30F6]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60));
+  const parts = [q.correctReading.replace(/\./g, ''), q.correctReading.split('.')[0]];
+  let masked = hook;
+  parts.filter(Boolean).forEach((part) => {
+    const needle = fold(part);
+    let at = fold(masked).indexOf(needle);
+    while (at !== -1) {
+      masked = masked.slice(0, at) + '〜' + masked.slice(at + needle.length);
+      at = fold(masked).indexOf(needle);
+    }
+  });
+  return masked;
+}
+
+// After a miss: the learner reads or writes a story for this kanji or word.
+function renderHook(q) {
+  if (state.mode === 'sentence') return;
+  el.quizHookInput.value = ProgressManager.getHook(q.text);
+  el.quizHook.classList.remove('hidden');
+}
+
+function isRecalling() {
+  return state.screen === 'quiz' && !el.quizRecall.classList.contains('hidden');
+}
+
+// Recall-first: the learner has tried, so show the choices. The answer time is
+// taken here, since it measures recall rather than picking from a list.
+function revealChoices() {
+  if (!isRecalling()) return;
+  const now = performance.now();
+  state.recallMs = state.questionShownAt === null ? null : now - state.questionShownAt;
+  state.revealedAt = now;
+  el.quizRecall.classList.add('hidden');
+  el.quizOptions.classList.remove('hidden');
 }
 
 function renderQuestion() {
   renderGen++;
+  state.recallMs = null;
+  state.revealedAt = 0;
+  el.quizRecall.classList.add('hidden');
+  el.quizHook.classList.add('hidden');
+  el.quizHookInput.value = '';
   const q = state.questions[state.index];
   const isReverse = state.mode === 'reverse';
   // Cut off any reading still being spoken from the previous question's reveal
@@ -1743,6 +1832,10 @@ function renderQuestion() {
   // more time on a stubborn kanji.
   const leech = ProgressManager.isLeech(ProgressManager.getQuestionId(state.mode, q.sourceGrade, q.text));
   el.quizLeechBadge.classList.toggle('hidden', !leech);
+  if (leech) {
+    const { days, needed } = ProgressManager.getWeakProgress(ProgressManager.getQuestionId(state.mode, q.sourceGrade, q.text));
+    el.quizLeechBadge.querySelector('span').textContent = `Weak spot · ${days}/${needed} days`;
+  }
   renderClue(q, leech);
   // See applyMeaningVisibility() for the show/hide rule (reverse/leech/Learn
   // always force it visible; forward quiz-mode questions honor the setting).
@@ -1814,9 +1907,17 @@ function renderQuestion() {
       // as markup.
       btn.append(badge, ...readingNodes(displayReading(q, option)));
       btn.dataset.reading = option;
-      btn.addEventListener('click', () => handleAnswer(option, btn));
+      // The choices appear where 見る was, so ignore the second half of a double tap.
+      btn.addEventListener('click', () => {
+        if (performance.now() - state.revealedAt < 300) return;
+        handleAnswer(option, btn);
+      });
       el.quizOptions.appendChild(btn);
     });
+    if (SettingsManager.get('recallFirst')) {
+      el.quizOptions.classList.add('hidden');
+      el.quizRecall.classList.remove('hidden');
+    }
   }
 
   // Reverse mode speaks the reading up front (it's already on screen, so this
@@ -1870,7 +1971,7 @@ function getNavGroups() {
     }
     return [
       { items: [el.btnQuit], cols: 1 },
-      { items: [...el.quizOptions.children], cols: 2 },
+      isRecalling() ? { items: [el.quizRecall], cols: 1 } : { items: [...el.quizOptions.children], cols: 2 },
     ];
   }
   if (state.screen === 'summary') {
@@ -1950,6 +2051,16 @@ document.addEventListener('keydown', (e) => {
     return;
   }
 
+  // Typing a memory hook must not trigger any quiz shortcut. Enter finishes it,
+  // unless an IME is still composing the kana.
+  if (e.target === el.quizHookInput) {
+    if (!e.isComposing && e.keyCode !== 229 && (e.key === 'Enter' || e.key === 'Escape')) {
+      e.preventDefault();
+      el.quizHookInput.blur();
+    }
+    return;
+  }
+
   if (e.ctrlKey || e.metaKey || e.altKey) return;
 
   // Learn (flashcard) mode: the answer is already on screen (see
@@ -1994,6 +2105,18 @@ document.addEventListener('keydown', (e) => {
       advanceQuestion();
     }
     return;
+  }
+
+  // Choices still hidden: Enter/Space/→ show them; number keys do nothing.
+  if (isRecalling()) {
+    if (e.key === '0') { el.btnQuit.click(); return; }
+    const onQuit = document.activeElement === el.btnQuit && (e.key === 'Enter' || e.key === ' ');
+    if (!onQuit && (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowRight')) {
+      e.preventDefault();
+      revealChoices();
+      return;
+    }
+    if (!ARROW_DELTAS[e.key]) return;
   }
 
   if (ARROW_DELTAS[e.key]) {
@@ -2437,7 +2560,8 @@ function handleAnswer(selected, btnEl) {
   const q = state.questions[state.index];
   const isCorrect = selected === q.correctReading;
 
-  const latencyMs = state.questionShownAt === null ? null : performance.now() - state.questionShownAt;
+  const latencyMs = state.recallMs !== null ? state.recallMs
+    : state.questionShownAt === null ? null : performance.now() - state.questionShownAt;
   state.questionShownAt = null;
 
   [...el.quizOptions.children].forEach((btn) => {
@@ -2458,6 +2582,7 @@ function handleAnswer(selected, btnEl) {
   el.quizClue.classList.add('hidden');
   if (!isCorrect && state.mode === 'kanji') renderKanjiComposition(q.text, renderGen, true);
   state.lastAnswer = { selected, isCorrect };
+  if (!isCorrect) renderHook(q);
   const similarShown = renderSimilar(q, selected, isCorrect);
 
   // q.sourceGrade, not state.grade — in review mode state.grade is null and
