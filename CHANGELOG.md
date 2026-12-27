@@ -13,6 +13,13 @@ The version shown in the app's Settings → About panel is read from the latest
 entry below (see `loadAppVersion()` in `js/app.js`), so this file is the single
 source of truth for the app version.
 
+## [Unreleased]
+
+### Added
+- The parts of a kanji show their meaning (氵 water + 青 blue).
+- After answering, a part with the reading just asked is marked as a sound clue
+  (青 セイ in 清).
+
 ## [2026-12-27.1]
 
 ### Added

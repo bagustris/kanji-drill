@@ -58,7 +58,7 @@ const CORE_ASSETS = [
 ];
 
 // Best-effort: a failed fetch here must not abort the worker install.
-const OPTIONAL_ASSETS = ['data/similar-kanji.json'];
+const OPTIONAL_ASSETS = ['data/similar-kanji.json', 'data/kanji-parts.json'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

@@ -590,6 +590,15 @@ kanji is never asked "how is it read?" — 虫 has two right answers. Kanji mode
   about half of the time; the rest revisit the taught reading. Readings are
   met in words in word mode.
 
+**Kanji parts.** Under the kanji, each part shows a short meaning (清 = 氵 water +
+青 blue), following the "show meaning" setting. After answering, a part that
+shares the reading just asked is marked as having the same sound (青 セイ). The
+data is `data/kanji-parts.json`, built by `scripts/build-kanji-parts.py`:
+hand-written labels for the common parts, the grade file's own gloss for parts
+that are taught kanji, and no label for obscure ones. KanjiVG tells apart parts
+that look the same (月 is "flesh" in 胸, "moon" in 明). A shared sound is a memory
+aid, not a claim about the kanji's origin.
+
 **Look-alike kanji.** After answering a bare question, the reveal lists up to
 two look-alikes (待 ↔ 持, 寺, 時) with a primary reading and gloss. They are
 ranked by shared components (Jaccard >= 0.5) (`data/similar-kanji.json`, built from the
