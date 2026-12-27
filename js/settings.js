@@ -29,7 +29,9 @@ const SettingsManager = (() => {
   // studyMode defaults to 'quiz': grade buttons and cumulative review launch
   // the MCQ quiz. Switching to 'learn' in Settings makes those same buttons
   // launch flashcard sessions instead — a single global switch rather than a
-  // second button cluttering every grade tile.
+  // second button cluttering every grade tile. 'recall' launches cards whose
+  // answer stays hidden until revealed (see RecallCard). The meaning and
+  // writing modes are always recall cards, whatever this says.
   const DEFAULTS = { showMeaning: true, roundSize: 10, playAudio: false, autoAdvance: true, showExamples: true, strokeAnimation: true, showComposition: true, studyMode: 'quiz', recallFirst: true };
 
   function load() {

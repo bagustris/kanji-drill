@@ -13,6 +13,17 @@ The version shown in the app's Settings → About panel is read from the latest
 entry below (see `loadAppVersion()` in `js/app.js`), so this file is the single
 source of truth for the app version.
 
+## [Unreleased]
+
+### Added
+- Recall mode (思い出す, in Settings → モード): no choices. Reveal the answer, then
+  grade yourself. Shown apart from quiz accuracy.
+- Meaning practice for kanji and words, and writing practice (書く) on screen or
+  paper. Optional, each with its own progress and review schedule.
+
+### Fixed
+- The 1–4 key hints on the self-grading buttons sit on their buttons again.
+
 ## [2026-12-27.2]
 
 ### Added

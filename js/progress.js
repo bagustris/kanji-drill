@@ -1,10 +1,12 @@
 // Persistent learning progress, saved as a single localStorage entry so it
 // survives reloads, browser restarts, and GitHub Pages redeploys (data lives
 // in the browser, not the deployment).
-// Shape: { version, lastUpdated, grades: { [gradeKey]: {answered, correct} },
+// Shape: { version, lastUpdated,
+//          grades: { [gradeKey]: {answered, correct, recallAnswered, recallCorrect} },
 //          questions: { [questionId]: {seen, correct, wrong, lastSeen, lastCorrect,
 //                                      confusions, interval, dueAt, latencies,
-//                                      firstDay, weak, cleared, missDay, goodDays} },
+//                                      firstDay, weak, cleared, missDay, goodDays,
+//                                      recall: {seen, recalled, hinted}} },
 //          hooks: { [kanji or word]: learner's own memory story },
 //          history: [isCorrect, ...] } (most recent last, capped length)
 
@@ -30,8 +32,12 @@ const ProgressManager = (() => {
   // fall back to 'grade' and merge the two modes' schedules and grade totals
   // into one corrupted record. This is the progress-key namespace, separate
   // from app.js's MODE_FILE (which maps reverse -> the 'kanji' data, same
-  // file as kanji mode).
-  const MODE_PREFIX = { kanji: 'grade', word: 'words', sentence: 'sentences', reverse: 'reverse' };
+  // file as kanji mode). Meaning and writing are separate skills for the same
+  // reason. No prefix may start with another one: sumGrades() matches on it.
+  const MODE_PREFIX = {
+    kanji: 'grade', word: 'words', sentence: 'sentences', reverse: 'reverse',
+    meaning: 'meaning', wordMeaning: 'wordmeaning', writing: 'writing',
+  };
 
   // Reuses the existing per-mode/grade key naming (kanjidrill:gradeN /
   // kanjidrill:wordsN / kanjidrill:sentencesN) as the namespace for a
@@ -121,13 +127,19 @@ const ProgressManager = (() => {
   // Shared by recordAnswer and recordLearnAnswer: bumps the seen/correct/wrong
   // counters and, on a wrong quiz answer only, the confusions map (Learn mode
   // has no "which wrong option did you pick" to record, so selectedReading is
-  // simply omitted there).
-  function bumpCounters(qStat, isCorrect, selectedReading) {
+  // simply omitted there). `hinted` is a recall card passed with a hint: it was
+  // seen, but it is neither a right answer nor a miss.
+  function bumpCounters(qStat, isCorrect, selectedReading, hinted = false) {
     // Judged before the counters move, so older data keeps its weak spots.
     const wasWeak = isWeakStat(qStat);
     const today = dayKey();
     if (qStat.seen === 0) qStat.firstDay = today;
     qStat.seen += 1;
+    if (hinted) {
+      qStat.lastSeen = Date.now();
+      qStat.weak = wasWeak || (!qStat.cleared && meetsLeechRule(qStat));
+      return;
+    }
     if (isCorrect) {
       qStat.correct += 1;
     } else {
@@ -204,6 +216,18 @@ const ProgressManager = (() => {
     if (progress.history.length > HISTORY_LIMIT) progress.history.shift();
   }
 
+  // Recall answers have their own totals and stay out of `answered`/`correct`
+  // and the recent-answers history, which describe quiz and Learn answers.
+  const EMPTY_RECALL = { seen: 0, recalled: 0, hinted: 0 };
+
+  function bumpGradeRecall(progress, mode, grade, recalled) {
+    const gKey = gradeKey(mode, grade);
+    const gStat = progress.grades[gKey] || { answered: 0, correct: 0 };
+    gStat.recallAnswered = (gStat.recallAnswered || 0) + 1;
+    gStat.recallCorrect = (gStat.recallCorrect || 0) + (recalled ? 1 : 0);
+    progress.grades[gKey] = gStat;
+  }
+
   // `selectedReading` is the wrong answer the learner actually clicked
   // (omitted/ignored when isCorrect is true). Recorded per-question as
   // `confusions: { [reading]: timesPicked }` so DistractorGenerator can
@@ -252,7 +276,13 @@ const ProgressManager = (() => {
   // answer); hard/good/easy all count as correct, differing only in how much
   // the interval grows. No latency or confusions data — there's no timer or
   // wrong-option pick in a flashcard flip.
-  function recordLearnAnswer(mode, grade, text, quality) {
+  //
+  // `recall`: the answer was hidden until the learner had tried (RecallCard),
+  // so the grade is a report of unaided recall. It moves the question's
+  // schedule and counters like any other answer, but is totalled separately:
+  // self-reported recall and picking from four choices are not one accuracy.
+  // `hinted`: passed, but only after opening a hint. Not counted as recalled.
+  function recordLearnAnswer(mode, grade, text, quality, { recall = false, hinted = false } = {}) {
     const progress = load();
 
     const qId = questionId(mode, grade, text);
@@ -260,15 +290,26 @@ const ProgressManager = (() => {
 
     const previousInterval = typeof qStat.interval === 'number' ? qStat.interval : 0;
     const isCorrect = quality !== 'again';
+    const passedWithHint = isCorrect && hinted;
 
-    bumpCounters(qStat, isCorrect, null);
+    bumpCounters(qStat, isCorrect, null, passedWithHint);
 
     if (typeof ReviewScheduler !== 'undefined') {
-      applyInterval(qStat, ReviewScheduler.nextIntervalDaysForGrade({ interval: previousInterval }, quality));
+      applyInterval(qStat, ReviewScheduler.nextIntervalDaysForGrade({ interval: previousInterval }, passedWithHint ? 'hinted' : quality));
     }
 
+    if (recall) {
+      const recalled = isCorrect && !hinted;
+      const tally = { ...EMPTY_RECALL, ...qStat.recall };
+      tally.seen += 1;
+      if (recalled) tally.recalled += 1;
+      if (hinted) tally.hinted += 1;
+      qStat.recall = tally;
+      bumpGradeRecall(progress, mode, grade, recalled);
+    } else {
+      bumpGradeAndHistory(progress, mode, grade, isCorrect);
+    }
     progress.questions[qId] = qStat;
-    bumpGradeAndHistory(progress, mode, grade, isCorrect);
 
     save(progress);
     return qStat;
@@ -321,7 +362,7 @@ const ProgressManager = (() => {
   // to measure against" rather than "overdue".
   const DEFAULT_QUESTION_STAT = {
     seen: 0, correct: 0, wrong: 0, lastSeen: null, lastCorrect: null,
-    interval: 0, dueAt: null, latencies: [],
+    interval: 0, dueAt: null, latencies: [], recall: EMPTY_RECALL,
   };
 
   // Stable per-question identifier, exposed so callers outside this module
@@ -335,7 +376,7 @@ const ProgressManager = (() => {
   // record. The returned object is a fresh copy so callers can't mutate
   // stored progress by accident.
   //
-  // The nested `latencies`/`confusions` are copied explicitly, not left to the
+  // The nested `latencies`/`confusions`/`recall` are copied explicitly, not left to the
   // spread: a spread is shallow, and since readSnapshot() hands back a shared
   // memoized object, aliasing them would let a caller silently corrupt the
   // cache (and, for `latencies`, the single array literal on
@@ -346,6 +387,7 @@ const ProgressManager = (() => {
     const stat = { ...DEFAULT_QUESTION_STAT, ...stored };
     stat.latencies = Array.isArray(stat.latencies) ? [...stat.latencies] : [];
     stat.confusions = { ...(stat.confusions || {}) };
+    stat.recall = { ...EMPTY_RECALL, ...stat.recall };
     return stat;
   }
 
@@ -443,30 +485,43 @@ const ProgressManager = (() => {
     return stats ? stats.answered : 0;
   }
 
+  // `answered`/`correct`/`accuracy` are quiz and Learn answers, the `recall…`
+  // fields are recall cards, and `practised`/`practisedAccuracy` are both: what
+  // counts as having worked on a grade, however it was drilled.
+  function describeTotals({ answered = 0, correct = 0, recallAnswered = 0, recallCorrect = 0 }) {
+    const practised = answered + recallAnswered;
+    return {
+      answered,
+      correct,
+      accuracy: getAccuracy({ answered, correct }),
+      recallAnswered,
+      recallCorrect,
+      recallAccuracy: getAccuracy({ answered: recallAnswered, correct: recallCorrect }),
+      practised,
+      practisedAccuracy: getAccuracy({ answered: practised, correct: correct + recallCorrect }),
+    };
+  }
+
   function getGradeStats(mode, grade) {
-    const progress = readSnapshot();
-    const stats = progress.grades[gradeKey(mode, grade)] || { answered: 0, correct: 0 };
-    return { ...stats, accuracy: getAccuracy(stats) };
+    return describeTotals(readSnapshot().grades[gradeKey(mode, grade)] || {});
   }
 
   function sumGrades(progress, keyPrefix) {
-    return Object.entries(progress.grades)
+    const total = { answered: 0, correct: 0, recallAnswered: 0, recallCorrect: 0 };
+    Object.entries(progress.grades)
       .filter(([key]) => !keyPrefix || key.startsWith(keyPrefix))
-      .reduce((acc, [, g]) => ({ answered: acc.answered + g.answered, correct: acc.correct + g.correct }), { answered: 0, correct: 0 });
+      .forEach(([, stats]) => Object.keys(total).forEach((key) => { total[key] += stats[key] || 0; }));
+    return describeTotals(total);
   }
 
   // Aggregate stats across every grade/mode, for the home-screen summary.
   function getOverallStats() {
-    const progress = readSnapshot();
-    const totals = sumGrades(progress);
-    return { ...totals, accuracy: getAccuracy(totals) };
+    return sumGrades(readSnapshot());
   }
 
   // Same as getOverallStats(), scoped to a single quiz mode (kanji or word).
   function getOverallStatsByMode(mode) {
-    const progress = readSnapshot();
-    const totals = sumGrades(progress, MODE_PREFIX[mode]);
-    return { ...totals, accuracy: getAccuracy(totals) };
+    return sumGrades(readSnapshot(), MODE_PREFIX[mode]);
   }
 
   // Total question counts per grade/mode aren't tracked in localStorage —
@@ -489,8 +544,8 @@ const ProgressManager = (() => {
   function getGradeProgressPercent(mode, grade) {
     const total = getTotalQuestions(mode, grade);
     if (!total) return null;
-    const { answered } = getGradeStats(mode, grade);
-    return Math.min(100, Math.round((answered / total) * 100));
+    const { practised } = getGradeStats(mode, grade);
+    return Math.min(100, Math.round((practised / total) * 100));
   }
 
   // Grade-level status, analogous to mastery() above but computed from the
@@ -499,15 +554,15 @@ const ProgressManager = (() => {
   // learner can see which grades are weak without opening each one.
   function getGradeStatus(mode, grade) {
     const stats = getGradeStats(mode, grade);
-    if (stats.answered === 0) return 'new';
-    if (stats.accuracy < 50) return 'learning';
+    if (stats.practised === 0) return 'new';
+    if (stats.practisedAccuracy < 50) return 'learning';
     const percent = getGradeProgressPercent(mode, grade);
-    if (stats.accuracy >= 90 && percent !== null && percent >= 90) return 'mastered';
+    if (stats.practisedAccuracy >= 90 && percent !== null && percent >= 90) return 'mastered';
     return 'familiar';
   }
 
-  // Most recent answers (oldest first), correct/incorrect, across every
-  // mode/grade — used for the "recent performance" sparkline.
+  // Most recent quiz and Learn answers (oldest first), correct/incorrect,
+  // across every mode/grade — used for the "recent performance" sparkline.
   function getRecentHistory(limit = 20) {
     const progress = readSnapshot();
     return progress.history.slice(-limit);

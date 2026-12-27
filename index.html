@@ -86,7 +86,9 @@
       <div id="setting-study-mode" class="settings-segmented" role="radiogroup" aria-label="Study mode">
         <button type="button" class="segmented-btn active" data-value="quiz">クイズ<span>Quiz</span></button>
         <button type="button" class="segmented-btn" data-value="learn">まなぶ<span>Learn</span></button>
+        <button type="button" class="segmented-btn" data-value="recall">思い出す<span>Recall</span></button>
       </div>
+      <p class="settings-mode-hint">思い出す：選択肢なし。答えを見てから自分で採点<span>Recall: no choices. Reveal the answer, then grade yourself</span></p>
     </div>
 
     <div class="settings-row settings-row-column">
@@ -146,6 +148,12 @@
       <button class="mode-btn" data-mode="sentence"><span class="key-badge key-badge-corner shortcut-hint">S</span>文章<span>Sentences</span></button>
       <button class="mode-btn" data-mode="reverse"><span class="key-badge key-badge-corner shortcut-hint">G</span>逆引き<span>Reverse</span></button>
     </div>
+    <p class="mode-extra-label">もっと練習<span>Optional practice, tracked separately</span></p>
+    <div class="mode-toggle mode-toggle-extra" role="tablist">
+      <button class="mode-btn" data-mode="meaning"><span class="key-badge key-badge-corner shortcut-hint">M</span>字の意味<span>Kanji meaning</span></button>
+      <button class="mode-btn" data-mode="wordMeaning"><span class="key-badge key-badge-corner shortcut-hint">V</span>言葉の意味<span>Word meaning</span></button>
+      <button class="mode-btn" data-mode="writing"><span class="key-badge key-badge-corner shortcut-hint">H</span>書く<span>Writing</span></button>
+    </div>
 
     <button id="recommendation-banner" class="recommendation-banner hidden" type="button">
       <span id="recommendation-text" class="recommendation-text"></span>
@@ -185,6 +193,7 @@
       <span class="progress-stat"><strong id="progress-answered">0</strong>問<span>Answered</span></span>
       <span class="progress-stat"><strong id="progress-correct">0</strong>正解<span>Correct</span></span>
       <span class="progress-stat"><strong id="progress-accuracy">0%</strong>正答率<span>Accuracy</span></span>
+      <span id="progress-recall-stat" class="progress-stat hidden"><strong id="progress-recall">0%</strong>思い出せた<span>Recalled</span></span>
     </div>
     <div id="progress-mode-breakdown" class="progress-mode-breakdown"></div>
     <div class="progress-history">
@@ -207,10 +216,32 @@
       <p id="quiz-composition" class="quiz-composition hidden"></p>
       <p id="quiz-meaning" class="quiz-meaning"></p>
       <p id="quiz-instruction" class="quiz-instruction">正しい読み方は？<span>Choose the correct reading</span></p>
+      <div id="quiz-context" class="quiz-examples quiz-context hidden"></div>
       <div id="quiz-clue" class="quiz-examples hidden"></div>
+      <div id="writing" class="writing hidden">
+        <div class="writing-panes">
+          <div class="writing-pane">
+            <span class="writing-label">自分の字<span>Yours</span></span>
+            <canvas id="writing-canvas" class="writing-canvas" role="img" aria-label="ここに書く（紙でもよい） Drawing area, or write on paper"></canvas>
+          </div>
+          <div id="writing-model" class="writing-pane hidden">
+            <span class="writing-label">見本<span>Model</span></span>
+            <div id="writing-model-glyph" class="quiz-kanji writing-model-glyph"></div>
+          </div>
+        </div>
+        <div class="writing-tools">
+          <button id="btn-writing-undo" class="link-btn" type="button" disabled>もどす<span>Undo</span></button>
+          <button id="btn-writing-clear" class="link-btn" type="button" disabled>けす<span>Clear</span></button>
+        </div>
+      </div>
+      <p id="recall-hint-note" class="recall-hint-note hidden">ヒントを使ったので「難しい」まで<span>With a hint, Hard is the best grade</span></p>
+      <div id="recall-actions" class="recall-actions hidden">
+        <button id="btn-recall-hint" class="secondary-btn hidden" type="button">ヒント<span>Hint</span></button>
+        <button id="btn-recall-reveal" class="primary-btn" type="button">答えを見る<span>Show the answer</span></button>
+      </div>
       <button id="quiz-recall" class="primary-btn quiz-recall hidden" type="button">見る<span>Recall it first, then tap to see the choices</span></button>
       <div id="quiz-options" class="quiz-options"></div>
-      <div id="quiz-answer-reveal" class="quiz-answer-reveal hidden"></div>
+      <div id="quiz-answer-reveal" class="quiz-answer-reveal hidden" aria-live="polite"></div>
       <div id="quiz-grade-buttons" class="quiz-grade-buttons hidden">
         <button class="quiz-grade-btn quiz-grade-again" data-quality="again" type="button"><span class="key-badge key-badge-corner">1</span>もう一度<span>Again</span></button>
         <button class="quiz-grade-btn quiz-grade-hard" data-quality="hard" type="button"><span class="key-badge key-badge-corner">2</span>難しい<span>Hard</span></button>
@@ -249,6 +280,8 @@
 <script src="js/learning/recommendation/RecommendationEngine.js"></script>
 <script src="js/learning/review/ReviewSchedulerConfig.js"></script>
 <script src="js/learning/review/ReviewScheduler.js"></script>
+<script src="js/learning/recall/RecallCard.js"></script>
+<script src="js/learning/recall/RecallPrompt.js"></script>
 <script src="js/learning/strategies/WeightedScoreStrategy.js"></script>
 <script src="js/learning/strategies/SpacedRepetitionStrategy.js"></script>
 <script src="js/learning/QuestionSelectorConfig.js"></script>
@@ -258,6 +291,7 @@
 <script src="js/learning/distractors/strategies/WeightedDistractorStrategy.js"></script>
 <script src="js/learning/distractors/DistractorConfig.js"></script>
 <script src="js/learning/distractors/DistractorGenerator.js"></script>
+<script src="js/writing-pad.js"></script>
 <script src="js/app.js"></script>
 <script>
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
