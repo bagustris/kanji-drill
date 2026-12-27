@@ -13,8 +13,8 @@ The app currently has four drill types with focus on reading:
 3. Sentences reading (sentences)  
 4. Reverse reading (hiragana-kanji)
 
-Three optional ones test another skill and keep their own progress:
-kanji meaning (字の意味), word meaning (言葉の意味) and writing from memory (書く).
+Two optional ones test another skill and keep their own progress:
+kanji meaning (字の意味) and word meaning (言葉の意味).
 
 The main concept is "how kanji is read in particular words" and "how to associate kanji with useful context" (comprehensible input). It follows original Kanji Drill learning concept: Oboeru/remember (learn mode) --> renshuu/practice (kanji and reverse quiz) --> tashikameru/confirm (word and sentence quiz). The app is designed to be used in short bursts, with a focus on spaced repetition and adaptive learning.
 
@@ -115,13 +115,6 @@ The main concept is "how kanji is read in particular words" and "how to associat
   it means, reveal, grade yourself. Any one of the listed meanings is enough.
   第 and 奈 are skipped: the data has only a usage note for them. Knowing a
   meaning says nothing about the reading, so each has its own schedule.
-- **Writing practice (書く)** — see a reading, a meaning and a word with the
-  kanji blanked out (〇争 こうそう), then write the kanji with a finger, a mouse or
-  on paper. The reveal puts the model, drawn in stroke order, beside your own
-  writing; you grade yourself. Nothing is recognised automatically, and drawing
-  alone records nothing. If another kanji fits the prompt too (聞く / 聴く), the
-  reveal says so. A kanji whose stroke data isn't available (offline and never
-  opened before) is shown as plain text.
 - **Extra help on weak spots (にがて)** — a kanji you keep missing (seen ≥ 3
   times, right less than half) is flagged a *leech* and gets scaffolding: its
   meaning is shown as a hint even when "show meaning" is off, and a weak-spot
@@ -195,7 +188,6 @@ style.css          Layout and theming
 js/app.js          Screen navigation, question generation, quiz flow
 js/progress.js      Progress tracking (localStorage), via ProgressManager
 js/progress-view.js Renders the Progress Dashboard from ProgressManager data
-js/writing-pad.js   Drawing area for writing practice (draws only, never grades)
 js/learning/         Adaptive Learning Engine (question selection, review scheduling, distractor generation)
 vendor/kanji-data/       git submodule: https://github.com/bagustris/kanji-data (organized by
                          data domain, not by app)
@@ -529,7 +521,7 @@ last 5 samples per question. Two deliberate choices there:
 
 ### Recall cards
 
-`js/learning/recall/` holds what the recall, meaning and writing modes share:
+`js/learning/recall/` holds what the recall and meaning modes share:
 
 - **`RecallCard.js`** — the card's states: prompt → (hint) → revealed → graded.
   It decides which presses count: none before the reveal, none within 300 ms of
@@ -541,8 +533,8 @@ last 5 samples per question. Two deliberate choices there:
 A grade goes through `ProgressManager.recordLearnAnswer(…, { recall, hinted })`
 and `ReviewScheduler.nextIntervalDaysForGrade()`, like a Learn card. A pass with
 a hint halves the interval (at least one day) and is neither correct nor wrong.
-The optional modes use the ID prefixes `meaning`, `wordmeaning` and `writing`,
-so they share nothing with the reading modes.
+The optional modes use the ID prefixes `meaning` and `wordmeaning`, so they
+share nothing with the reading modes.
 
 ### Cumulative review
 

@@ -152,7 +152,6 @@
     <div class="mode-toggle mode-toggle-extra" role="tablist">
       <button class="mode-btn" data-mode="meaning"><span class="key-badge key-badge-corner shortcut-hint">M</span>字の意味<span>Kanji meaning</span></button>
       <button class="mode-btn" data-mode="wordMeaning"><span class="key-badge key-badge-corner shortcut-hint">V</span>言葉の意味<span>Word meaning</span></button>
-      <button class="mode-btn" data-mode="writing"><span class="key-badge key-badge-corner shortcut-hint">H</span>書く<span>Writing</span></button>
     </div>
 
     <button id="recommendation-banner" class="recommendation-banner hidden" type="button">
@@ -218,22 +217,6 @@
       <p id="quiz-instruction" class="quiz-instruction">正しい読み方は？<span>Choose the correct reading</span></p>
       <div id="quiz-context" class="quiz-examples quiz-context hidden"></div>
       <div id="quiz-clue" class="quiz-examples hidden"></div>
-      <div id="writing" class="writing hidden">
-        <div class="writing-panes">
-          <div class="writing-pane">
-            <span class="writing-label">自分の字<span>Yours</span></span>
-            <canvas id="writing-canvas" class="writing-canvas" role="img" aria-label="ここに書く（紙でもよい） Drawing area, or write on paper"></canvas>
-          </div>
-          <div id="writing-model" class="writing-pane hidden">
-            <span class="writing-label">見本<span>Model</span></span>
-            <div id="writing-model-glyph" class="quiz-kanji writing-model-glyph"></div>
-          </div>
-        </div>
-        <div class="writing-tools">
-          <button id="btn-writing-undo" class="link-btn" type="button" disabled>もどす<span>Undo</span></button>
-          <button id="btn-writing-clear" class="link-btn" type="button" disabled>けす<span>Clear</span></button>
-        </div>
-      </div>
       <p id="recall-hint-note" class="recall-hint-note hidden">ヒントを使ったので「難しい」まで<span>With a hint, Hard is the best grade</span></p>
       <div id="recall-actions" class="recall-actions hidden">
         <button id="btn-recall-hint" class="secondary-btn hidden" type="button">ヒント<span>Hint</span></button>
@@ -291,7 +274,6 @@
 <script src="js/learning/distractors/strategies/WeightedDistractorStrategy.js"></script>
 <script src="js/learning/distractors/DistractorConfig.js"></script>
 <script src="js/learning/distractors/DistractorGenerator.js"></script>
-<script src="js/writing-pad.js"></script>
 <script src="js/app.js"></script>
 <script>
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {

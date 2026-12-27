@@ -15,7 +15,7 @@ const state = {
   isRecall: false,
   card: null,
   // Every kanji with its folded primary reading, for spotting prompts that fit
-  // more than one kanji (reverse and writing recall only) — see startSession.
+  // more than one kanji (reverse recall only) — see startSession.
   kanjiPrompts: [],
   // Search lookup: a read-only Learn-style card deck (no self-grading, no
   // progress recorded) opened from the home screen's search box.
@@ -87,12 +87,6 @@ const el = {
   btnRecallHint: document.getElementById('btn-recall-hint'),
   recallHintNote: document.getElementById('recall-hint-note'),
   quizContext: document.getElementById('quiz-context'),
-  writing: document.getElementById('writing'),
-  writingCanvas: document.getElementById('writing-canvas'),
-  writingModel: document.getElementById('writing-model'),
-  writingModelGlyph: document.getElementById('writing-model-glyph'),
-  btnWritingUndo: document.getElementById('btn-writing-undo'),
-  btnWritingClear: document.getElementById('btn-writing-clear'),
   quizExamples: document.getElementById('quiz-examples'),
   quizClue: document.getElementById('quiz-clue'),
   quizSimilar: document.getElementById('quiz-similar'),
@@ -146,17 +140,17 @@ const el = {
 // into NaN/falsy everywhere a total is checked, so those grades just show
 // "no total" — see registerTotalQuestionCounts() below.
 // Reverse mode drills the same grade files as kanji mode (given a reading +
-// meaning, pick the kanji), so it reuses the kanji counts. So do kanji meaning
-// and writing; word meaning uses the word files.
+// meaning, pick the kanji), so it reuses the kanji counts. So does kanji
+// meaning; word meaning uses the word files.
 const COUNT_ATTR = {
   kanji: 'kanjiCount', word: 'wordCount', sentence: 'sentenceCount', reverse: 'kanjiCount',
-  meaning: 'kanjiCount', wordMeaning: 'wordCount', writing: 'kanjiCount',
+  meaning: 'kanjiCount', wordMeaning: 'wordCount',
 };
 
 // The optional modes test a skill of their own on the same kanji and words, so
 // they load, lay out and summarise their cards like an existing mode. They
 // have no choices to pick from: they are always recall cards.
-const BASE_MODE = { meaning: 'kanji', wordMeaning: 'word', writing: 'reverse' };
+const BASE_MODE = { meaning: 'kanji', wordMeaning: 'word' };
 
 function baseMode(mode) {
   return BASE_MODE[mode] || mode;
@@ -231,13 +225,6 @@ el.quizGradeButtons.querySelectorAll('.quiz-grade-btn').forEach((btn) => {
 });
 el.btnRecallReveal.addEventListener('click', revealRecallCard);
 el.btnRecallHint.addEventListener('click', showRecallHint);
-
-const writingPad = WritingPad.create(el.writingCanvas, (isEmpty) => {
-  el.btnWritingUndo.disabled = isEmpty;
-  el.btnWritingClear.disabled = isEmpty;
-});
-el.btnWritingUndo.addEventListener('click', () => writingPad.undo());
-el.btnWritingClear.addEventListener('click', () => writingPad.clear());
 
 // The grade name shown in the dashboard (e.g. "3年生") is read straight off
 // the matching grade button rather than duplicated in a lookup table — strip
@@ -507,9 +494,6 @@ function initSettingsPanel() {
     // reading being quizzed.
     if (state.screen === 'quiz' && baseMode(state.mode) === 'kanji') {
       renderKanjiPrompt(state.questions[state.index].text, renderGen);
-    }
-    if (state.screen === 'quiz' && state.mode === 'writing' && RecallCard.isRevealed(state.card)) {
-      renderKanjiPrompt(state.questions[state.index].text, renderGen, el.writingModelGlyph);
     }
   });
 
@@ -1162,7 +1146,7 @@ function buildCard(target, mode) {
 }
 
 // A recall card is the Learn card of its base mode, plus what a prompt that
-// hides the answer needs: for a kanji to be written or remembered, a word that
+// hides the answer needs: for a kanji to be remembered, a word that
 // tells it apart from others with its reading, and the kanji that fit anyway.
 function buildRecallCard(target, mode) {
   const base = baseMode(mode);
@@ -1205,7 +1189,6 @@ const MODE_FILE = {
   word: { dir: 'words', prefix: 'kyoiku-words' },
   meaning: { dir: 'kanji', prefix: 'kyoiku-grade' },
   wordMeaning: { dir: 'words', prefix: 'kyoiku-words' },
-  writing: { dir: 'kanji', prefix: 'kyoiku-grade' },
   sentence: { dir: 'sentences', prefix: 'kyoiku-sentences' },
 };
 
@@ -1502,10 +1485,8 @@ const RECALL_INSTRUCTION_TEXT = {
   reverse: ['この読み方の漢字を思い出そう', 'Recall the kanji for this reading'],
   meaning: ['意味を思い出そう', 'Recall the meaning — any one of them counts'],
   wordMeaning: ['意味を思い出そう', 'Recall the meaning — any one of them counts'],
-  writing: ['漢字を書いてみよう', 'Write the kanji from memory, here or on paper'],
 };
 const RECALL_GRADE_TEXT = ['答えを見る前に思い出せた？', 'Did you recall it before the answer? If not, choose Again'];
-const WRITING_GRADE_TEXT = ['見本とくらべよう', 'Compare with the model. Wrong or not recalled? Choose Again'];
 
 // Bumped every time a question renders. An audio-gated auto-advance captures
 // this at answer time and only fires if it still matches — so a spoken reading
@@ -1589,14 +1570,14 @@ function animateStrokeOrder(svg) {
 // character first: this function is the only thing that ever writes to it,
 // so there's no flash of the plain character before the animation appears,
 // only a (typically sub-frame, same-origin-cached) blank gap while it loads.
-async function renderKanjiStrokeOrder(char, myGen, target) {
+async function renderKanjiStrokeOrder(char, myGen) {
   const svgText = await fetchKanjivgSvg(char);
   if (renderGen !== myGen) return;
   // The fetched file is a full XML document (declaration, licence comment,
   // internal DOCTYPE subset) ahead of the <svg> element — innerHTML only
   // understands HTML syntax, so keep just the <svg>...</svg> element.
   const svgMatch = svgText && svgText.match(/<svg[\s\S]*<\/svg>/);
-  if (!svgMatch) { target.textContent = char; return; }
+  if (!svgMatch) { el.quizKanji.textContent = char; return; }
   // KanjiVG ships stroke:#000000;stroke-width:3 on the outer <g> — swap in
   // the app's accent red and a heavier weight so the animated glyph matches
   // the bold-red styling .quiz-kanji already applies to the plain-character
@@ -1604,8 +1585,8 @@ async function renderKanjiStrokeOrder(char, myGen, target) {
   const svgHTML = svgMatch[0]
     .replace(/stroke:#000000/g, 'stroke:var(--accent-ink)')
     .replace(/stroke-width:3/g, 'stroke-width:4.5');
-  target.innerHTML = svgHTML;
-  const svg = target.querySelector('svg');
+  el.quizKanji.innerHTML = svgHTML;
+  const svg = el.quizKanji.querySelector('svg');
   // Component color, then trace dots (which read each path's color), then
   // the draw-in animation — see the design note above colorizeKanjiComponents
   // for why these three layer rather than compete.
@@ -1623,15 +1604,14 @@ async function renderKanjiStrokeOrder(char, myGen, target) {
 // no fetch at all. Shared by renderQuestion and the Settings toggle, so
 // flipping the setting mid-question redraws the kanji already on screen —
 // safe to do even before answering, since neither state gives away the
-// reading being quizzed. Writing mode draws its model with it too, into its own
-// `target`, once the answer is revealed.
-function renderKanjiPrompt(char, myGen, target = el.quizKanji) {
+// reading being quizzed.
+function renderKanjiPrompt(char, myGen) {
   if (!SettingsManager.get('strokeAnimation')) {
-    target.textContent = char;
+    el.quizKanji.textContent = char;
     return;
   }
-  target.textContent = '';
-  renderKanjiStrokeOrder(char, myGen, target);
+  el.quizKanji.textContent = '';
+  renderKanjiStrokeOrder(char, myGen);
 }
 
 // --- Kanji composition hint (なりたち) -----------------------------------
@@ -1922,10 +1902,6 @@ function renderRecallCard(q) {
   el.quizMeaning.textContent = q.meaning;
   applyMeaningVisibility();
   renderContext(q);
-  if (state.mode === 'writing') {
-    writingPad.clear();
-    el.writing.classList.remove('hidden');
-  }
   el.recallActions.classList.remove('hidden');
   offerRecallHint(q, renderGen);
   if (RecallPrompt.shows(state.mode, 'readings', false)) speakReading(q.reading);
@@ -1940,10 +1916,6 @@ function clearRecallCard() {
   el.recallHintNote.classList.add('hidden');
   el.quizContext.classList.add('hidden');
   el.quizContext.innerHTML = '';
-  el.writing.classList.add('hidden');
-  el.writing.classList.remove('is-revealed');
-  el.writingModel.classList.add('hidden');
-  el.writingModelGlyph.textContent = '';
   el.quizGradeButtons.querySelectorAll('.quiz-grade-btn').forEach((btn) => { btn.disabled = false; });
 }
 
@@ -2029,7 +2001,7 @@ function revealRecallCard() {
   renderExamples(q);
   if (ProgressManager.getHook(q.text) || q.isRetry) renderHook(q);
 
-  const [main, sub] = state.mode === 'writing' ? WRITING_GRADE_TEXT : RECALL_GRADE_TEXT;
+  const [main, sub] = RECALL_GRADE_TEXT;
   el.quizInstruction.innerHTML = `${main}<span>${sub}</span>`;
   const allowed = RecallCard.allowedQualities(card);
   el.quizGradeButtons.querySelectorAll('.quiz-grade-btn').forEach((btn) => { btn.disabled = !allowed.includes(btn.dataset.quality); });
@@ -2045,12 +2017,7 @@ function renderRecallAnswer(q) {
   const readings = `<div class="quiz-all-readings">${allReadingsHTML(q)}</div>`;
   const also = q.alternatives && q.alternatives.length > 0
     ? `<div class="quiz-also-correct">${escapeHtml(q.alternatives.join('・'))} も正解<span>Also correct</span></div>` : '';
-  if (state.mode === 'writing') {
-    el.writing.classList.add('is-revealed');
-    el.writingModel.classList.remove('hidden');
-    renderKanjiPrompt(q.text, renderGen, el.writingModelGlyph);
-    el.quizAnswerReveal.innerHTML = `${readings}${also}`;
-  } else if (asksMeaning(state.mode)) {
+  if (asksMeaning(state.mode)) {
     el.quizAnswerReveal.innerHTML = `${q.glosses.map(escapeHtml).join('<span class="reading-sep">/</span>')}${readings}`;
   } else if (base === 'reverse') {
     el.quizAnswerReveal.innerHTML = `${escapeHtml(q.text)}${readings}${also}`;
@@ -2382,7 +2349,7 @@ const ARROW_DELTAS = {
 };
 
 const MODE_KEYS = {
-  k: 'kanji', w: 'word', s: 'sentence', g: 'reverse', m: 'meaning', v: 'wordMeaning', h: 'writing',
+  k: 'kanji', w: 'word', s: 'sentence', g: 'reverse', m: 'meaning', v: 'wordMeaning',
 };
 
 // Keyboard shortcuts, mirrored by the on-screen key-badges: MODE_KEYS switch

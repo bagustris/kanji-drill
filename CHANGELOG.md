@@ -18,8 +18,8 @@ source of truth for the app version.
 ### Added
 - Recall mode (思い出す, in Settings → モード): no choices. Reveal the answer, then
   grade yourself. Shown apart from quiz accuracy.
-- Meaning practice for kanji and words, and writing practice (書く) on screen or
-  paper. Optional, each with its own progress and review schedule.
+- Meaning practice for kanji and words. Optional, each with its own progress and
+  review schedule.
 
 ### Fixed
 - The 1–4 key hints on the self-grading buttons sit on their buttons again.

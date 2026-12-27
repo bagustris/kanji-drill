@@ -1227,8 +1227,7 @@ html, body {
 .recall-actions.hidden { display: none; }
 /* Quick taps on these must not zoom the page or select their text. */
 .recall-actions button,
-.quiz-grade-buttons button,
-.writing-tools button { touch-action: manipulation; -webkit-user-select: none; user-select: none; }
+.quiz-grade-buttons button { touch-action: manipulation; -webkit-user-select: none; user-select: none; }
 .recall-actions .primary-btn { flex: 2; }
 .recall-actions .secondary-btn { flex: 1; }
 .recall-actions .secondary-btn.hidden { display: none; }
@@ -1258,63 +1257,6 @@ html, body {
   font-size: 0.75rem;
   color: var(--muted);
 }
-
-/* Writing practice: one square to write in, with the model beside it once the
-   answer is revealed. */
-.writing.hidden { display: none; }
-
-.writing-panes {
-  display: flex;
-  justify-content: center;
-  gap: 0.8rem;
-}
-
-.writing-pane { flex: 0 1 15rem; min-width: 0; }
-.writing-pane.hidden { display: none; }
-
-.writing-label { font-size: 0.75rem; color: var(--muted); }
-.writing-label span { margin-left: 0.3rem; font-size: 0.65rem; }
-
-.writing-canvas,
-.quiz-kanji.writing-model-glyph {
-  display: block;
-  width: 100%;
-  aspect-ratio: 1;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  /* The centre lines of a practice sheet. */
-  background:
-    linear-gradient(var(--border), var(--border)) center / 1px 100% no-repeat,
-    linear-gradient(var(--border), var(--border)) center / 100% 1px no-repeat,
-    var(--bg);
-}
-
-.writing-canvas {
-  color: var(--fg);
-  cursor: crosshair;
-  /* A finger here writes; it must not scroll the page. */
-  touch-action: none;
-}
-
-.quiz-kanji.writing-model-glyph {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin: 0;
-  font-size: clamp(5rem, 32vw, 11rem);
-}
-
-.quiz-kanji.writing-model-glyph svg { width: 100%; height: 100%; }
-
-.writing-tools {
-  display: flex;
-  justify-content: center;
-  gap: 1rem;
-  margin-top: 0.3rem;
-}
-
-.writing-tools .link-btn span { font-size: 0.7rem; color: var(--muted); }
-.writing-tools .link-btn:disabled { opacity: 0.4; cursor: default; }
 
 /* Example words revealed after answering (kanji mode) — the kanji -> 熟語
    association a drill book builds. */

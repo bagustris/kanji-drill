@@ -64,7 +64,6 @@ js/learning/           Adaptive Learning Engine (question ordering) — see belo
 js/learning/review/    ReviewScheduler — spaced-repetition intervals — see below
 js/learning/recall/    RecallCard, RecallPrompt — cards without choices — see below
 js/learning/distractors/  Adaptive Distractor Generator (wrong-answer choice) — see below
-js/writing-pad.js      WritingPad — canvas for writing practice; draws only
 js/app.js              Screen navigation, quiz flow, keyboard/arrow nav, DOM wiring
 vendor/kanji-data/kanji/kyoiku-gradeN.json      Kanji + reading pool per grade (1-9), mode = "kanji"
 vendor/kanji-data/words/kyoiku-wordsN.json      Word + reading pool per grade (1-9), mode = "word"
@@ -128,8 +127,8 @@ end of `renderQuestion`, read in `handleAnswer`). Samples over 30s are
 
 `state.isRecall` sessions show a prompt, reveal the answer on request and let
 the learner grade themselves. They run for any mode when `studyMode` is
-`'recall'`, and always for the optional modes `meaning`, `wordMeaning` and
-`writing` (`BASE_MODE` in `app.js` maps those to the mode whose data and layout
+`'recall'`, and always for the optional modes `meaning` and
+`wordMeaning` (`BASE_MODE` in `app.js` maps those to the mode whose data and layout
 they reuse; `state.mode` stays the real one, because progress is keyed by it).
 
 - `RecallCard` (pure) decides which presses count. Don't grade or reveal in
@@ -140,7 +139,6 @@ they reuse; `state.mode` stays the real one, because progress is keyed by it).
 - `recordLearnAnswer(…, { recall: true, hinted })` keeps recall totals
   (`recallAnswered`/`recallCorrect`) out of `answered`/`correct` and `history`.
   Use `practised` where "has worked on this grade" is meant.
-- Drawing on the writing pad never records anything.
 
 ### Adaptive Distractor Generator (`js/learning/distractors/`)
 

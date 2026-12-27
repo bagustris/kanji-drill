@@ -12,7 +12,6 @@ const ProgressView = (() => {
     { mode: 'reverse', label: '逆引き', title: 'Reverse' },
     { mode: 'meaning', label: '字の意味', title: 'Kanji meaning', optional: true },
     { mode: 'wordMeaning', label: '言葉の意味', title: 'Word meaning', optional: true },
-    { mode: 'writing', label: '書く', title: 'Writing', optional: true },
   ];
 
   let els = null;

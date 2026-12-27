@@ -95,7 +95,7 @@ console.log('RecallPrompt: what shows before the reveal');
 test('the answer of every mode is hidden until the reveal', () => {
   const answer = {
     kanji: 'readings', word: 'readings', sentence: 'readings', reverse: 'glyph',
-    meaning: 'meaning', wordMeaning: 'meaning', writing: 'glyph',
+    meaning: 'meaning', wordMeaning: 'meaning',
   };
   Object.entries(answer).forEach(([mode, part]) => {
     assert.equal(Q.shows(mode, part, false), false, `${mode} hides ${part}`);
@@ -140,7 +140,7 @@ if (fs.existsSync(path.join(DATA, 'kanji', 'kyoiku-grade1.json'))) {
   const kanji = [1, 2, 3, 4, 5, 6, 7, 8, 9].flatMap((g) => read(path.join(DATA, 'kanji', `kyoiku-grade${g}.json`)));
   const examples = read(path.join(ROOT, 'data', 'reading-examples.json'));
 
-  test('no writing prompt in the real data contains its own kanji', () => {
+  test('no reverse prompt in the real data contains its own kanji', () => {
     kanji.forEach((entry) => {
       const words = [...Object.values(examples[entry.kanji] || {}).flat(), ...(entry.examples || [])];
       const shown = JSON.stringify([Q.mask(entry.meaning, entry.kanji), Q.contexts(entry.kanji, words, words.length)]);
@@ -224,32 +224,31 @@ test('Learn mode is recorded as before', () => {
   same(P.getRecentHistory(), [true]);
 });
 
-console.log('Meaning and writing are skills of their own');
+console.log('Meaning is a skill of its own');
 
 test('they never touch the reading or reverse records of the same kanji', () => {
   P.recordAnswer('kanji', 1, '山', true, null, 1000);
   P.recordAnswer('reverse', 1, '山', false, '川', 1000);
   P.recordAnswer('word', 1, '山', true, null, 1000);
   const before = JSON.parse(store['kanji-drill-progress']);
-  ['meaning', 'wordMeaning', 'writing'].forEach((mode) => P.recordLearnAnswer(mode, 1, '山', 'again', RECALL));
+  ['meaning', 'wordMeaning'].forEach((mode) => P.recordLearnAnswer(mode, 1, '山', 'again', RECALL));
   const after = JSON.parse(store['kanji-drill-progress']);
   Object.keys(before.questions).forEach((id) => same(after.questions[id], before.questions[id], id));
   Object.keys(before.grades).forEach((key) => same(after.grades[key], before.grades[key], key));
   same(after.history, before.history);
-  same(Object.keys(after.questions).slice(3), ['meaning1:山', 'wordmeaning1:山', 'writing1:山']);
+  same(Object.keys(after.questions).slice(3), ['meaning1:山', 'wordmeaning1:山']);
 });
 
 test('each skill reports, schedules and resets only itself', () => {
   P.recordLearnAnswer('meaning', 1, '山', 'good', RECALL);
   P.recordLearnAnswer('wordMeaning', 1, '山', 'again', RECALL);
-  P.recordLearnAnswer('writing', 1, '山', 'easy', RECALL);
   P.recordAnswer('word', 1, '山', true, null, 1000);
   assert.equal(P.getOverallStatsByMode('meaning').recallAnswered, 1);
   assert.equal(P.getOverallStatsByMode('wordMeaning').recallAccuracy, 0);
   assert.equal(P.getOverallStatsByMode('word').practised, 1);
   assert.equal(P.getOverallStats().answered, 1);
   P.reset('meaning', 1);
-  same([stats('meaning', 1, '山').seen, stats('wordMeaning', 1, '山').seen, stats('writing', 1, '山').seen], [0, 1, 1]);
+  same([stats('meaning', 1, '山').seen, stats('wordMeaning', 1, '山').seen, stats('word', 1, '山').seen], [0, 1, 1]);
 });
 
 test('progress saved before recall existed loads unchanged', () => {
@@ -264,7 +263,7 @@ test('progress saved before recall existed loads unchanged', () => {
   const s = P.getGradeStats('kanji', 1);
   same([s.answered, s.correct, s.accuracy, s.recallAnswered, s.practised], [10, 9, 90, 0, 10]);
   assert.equal(P.getGradeStatus('meaning', 1), 'new');
-  P.recordLearnAnswer('writing', 1, '山', 'good', RECALL);
+  P.recordLearnAnswer('meaning', 1, '山', 'good', RECALL);
   const saved = JSON.parse(store['kanji-drill-progress']);
   same(saved.grades.grade1, old.grades.grade1);
   same(saved.questions['grade1:山'], old.questions['grade1:山']);

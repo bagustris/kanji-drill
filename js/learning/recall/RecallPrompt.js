@@ -18,7 +18,6 @@ const RecallPrompt = (() => {
     reverse: ['readings', 'meaning', 'context'],
     meaning: ['glyph'],
     wordMeaning: ['glyph'],
-    writing: ['readings', 'meaning', 'context'],
   };
 
   function shows(mode, part, revealed) {

@@ -27,7 +27,6 @@ const CORE_ASSETS = [
   'js/learning/distractors/strategies/WeightedDistractorStrategy.js',
   'js/learning/distractors/DistractorConfig.js',
   'js/learning/distractors/DistractorGenerator.js',
-  'js/writing-pad.js',
   'js/app.js',
   'data/reading-types.json',
   'data/reading-examples.json',

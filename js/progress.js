@@ -32,11 +32,11 @@ const ProgressManager = (() => {
   // fall back to 'grade' and merge the two modes' schedules and grade totals
   // into one corrupted record. This is the progress-key namespace, separate
   // from app.js's MODE_FILE (which maps reverse -> the 'kanji' data, same
-  // file as kanji mode). Meaning and writing are separate skills for the same
+  // file as kanji mode). Meaning is a separate skill for the same
   // reason. No prefix may start with another one: sumGrades() matches on it.
   const MODE_PREFIX = {
     kanji: 'grade', word: 'words', sentence: 'sentences', reverse: 'reverse',
-    meaning: 'meaning', wordMeaning: 'wordmeaning', writing: 'writing',
+    meaning: 'meaning', wordMeaning: 'wordmeaning',
   };
 
   // Reuses the existing per-mode/grade key naming (kanjidrill:gradeN /
