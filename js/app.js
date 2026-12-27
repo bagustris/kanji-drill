@@ -1701,10 +1701,19 @@ function addStrokeTraceDots(svg, paths) {
 async function renderKanjiComposition(char, myGen, force = false) {
   const enabled = () => force || SettingsManager.get('showComposition');
   if (!enabled()) return;
-  const [svgText, partData] = await Promise.all([fetchKanjivgSvg(char), loadKanjiParts()]);
+  const partDataPromise = loadKanjiParts();
+  const svgText = await fetchKanjivgSvg(char);
   if (renderGen !== myGen || !enabled()) return;
   const parts = parseKanjiComposition(svgText);
   if (parts.length === 0) return;
+  // The parts don't wait for their labels, which are optional and may be slow.
+  drawKanjiComposition(char, parts, {});
+  const partData = await partDataPromise;
+  if (renderGen !== myGen || !enabled()) return;
+  drawKanjiComposition(char, parts, partData);
+}
+
+function drawKanjiComposition(char, parts, partData) {
   const q = state.questions[state.index];
   const answered = state.isLearn || state.lastAnswer !== null;
   const labelHTML = (part) => {
