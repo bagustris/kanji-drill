@@ -26,10 +26,12 @@ python3 -m http.server 8000
 # Run the test suites (Node built-ins only, no deps)
 node js/learning/distractors/__tests__/run-tests.js
 node js/learning/review/__tests__/run-tests.js
+node js/learning/recall/__tests__/run-tests.js
+node js/__tests__/progress-tests.js
 ```
 
-Those are the only test suites in the repo. `ReviewScheduler` and
-`SpacedRepetitionStrategy` are covered; `QuestionSelector` itself (the
+Those are the only test suites in the repo. `ReviewScheduler`,
+`SpacedRepetitionStrategy`, `ProgressManager` and the recall modules are covered; `QuestionSelector` itself (the
 orchestration/randomness layer) still has no automated tests.
 
 ## Architecture
@@ -60,6 +62,7 @@ js/progress.js         ProgressManager — learning history (localStorage: kanji
 js/progress-view.js    ProgressView — read-only rendering of ProgressManager data
 js/learning/           Adaptive Learning Engine (question ordering) — see below
 js/learning/review/    ReviewScheduler — spaced-repetition intervals — see below
+js/learning/recall/    RecallCard, RecallPrompt — cards without choices — see below
 js/learning/distractors/  Adaptive Distractor Generator (wrong-answer choice) — see below
 js/app.js              Screen navigation, quiz flow, keyboard/arrow nav, DOM wiring
 vendor/kanji-data/kanji/kyoiku-gradeN.json      Kanji + reading pool per grade (1-9), mode = "kanji"
@@ -119,6 +122,23 @@ the guard.
 Answer latency is measured in `app.js` (`performance.now()` stamped at the
 end of `renderQuestion`, read in `handleAnswer`). Samples over 30s are
 **dropped, not clamped** — clamping would record a fake 30-second answer.
+
+### Recall cards (`js/learning/recall/`)
+
+`state.isRecall` sessions show a prompt, reveal the answer on request and let
+the learner grade themselves. They run for any mode when `studyMode` is
+`'recall'`, and always for the optional modes `meaning` and
+`wordMeaning` (`BASE_MODE` in `app.js` maps those to the mode whose data and layout
+they reuse; `state.mode` stays the real one, because progress is keyed by it).
+
+- `RecallCard` (pure) decides which presses count. Don't grade or reveal in
+  `app.js` without going through it.
+- `RecallPrompt.shows()` lists what may show before the reveal. Anything new on
+  the card that could give the answer away must check it, including Settings
+  toggles flipped mid-card. Hints are masked and opt-in.
+- `recordLearnAnswer(…, { recall: true, hinted })` keeps recall totals
+  (`recallAnswered`/`recallCorrect`) out of `answered`/`correct` and `history`.
+  Use `practised` where "has worked on this grade" is meant.
 
 ### Adaptive Distractor Generator (`js/learning/distractors/`)
 
@@ -237,7 +257,8 @@ tracking" / data section before assuming a reading is wrong.
 - `kanji-drill-progress` — per-question stats, per-grade totals, answer
   history, per-question confusion counts (used by both engines above).
 - `kanji-drill-settings` — `showMeaning`, `roundSize`, `playAudio`,
-  `autoAdvance`, `showExamples`, `strokeAnimation`.
+  `autoAdvance`, `showExamples`, `strokeAnimation`, `studyMode`
+  (`quiz`, `learn` or `recall`), and others (see `DEFAULTS`).
 
 Both are versioned, defensively-parsed JSON blobs (see `load()` in each
 file) — preserve that pattern (never assume a key exists) when extending

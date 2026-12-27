@@ -5,6 +5,15 @@ const ProgressView = (() => {
   const MASTERY_LABEL = { new: '新規', learning: '要復習', familiar: '定着中', mastered: 'マスター' };
   const MASTERY_TITLE = { new: 'New', learning: 'Learning', familiar: 'Familiar', mastered: 'Mastered' };
 
+  const MODES = [
+    { mode: 'kanji', label: '漢字', title: 'Kanji' },
+    { mode: 'word', label: '言葉', title: 'Word' },
+    { mode: 'sentence', label: '文章', title: 'Sentence' },
+    { mode: 'reverse', label: '逆引き', title: 'Reverse' },
+    { mode: 'meaning', label: '字の意味', title: 'Kanji meaning', optional: true },
+    { mode: 'wordMeaning', label: '言葉の意味', title: 'Word meaning', optional: true },
+  ];
+
   let els = null;
 
   function init() {
@@ -12,6 +21,8 @@ const ProgressView = (() => {
       answered: document.getElementById('progress-answered'),
       correct: document.getElementById('progress-correct'),
       accuracy: document.getElementById('progress-accuracy'),
+      recallStat: document.getElementById('progress-recall-stat'),
+      recall: document.getElementById('progress-recall'),
       modeBreakdown: document.getElementById('progress-mode-breakdown'),
       history: document.getElementById('progress-history-bar'),
       gradeList: document.getElementById('grade-progress-list'),
@@ -23,14 +34,21 @@ const ProgressView = (() => {
     els.answered.textContent = stats.answered;
     els.correct.textContent = stats.correct;
     els.accuracy.textContent = `${stats.accuracy}%`;
+    // Recall is self-reported, so it is never folded into the accuracy above.
+    els.recallStat.classList.toggle('hidden', stats.recallAnswered === 0);
+    els.recall.textContent = `${stats.recallAccuracy}%`;
 
     els.modeBreakdown.innerHTML = '';
-    [['kanji', '漢字', 'Kanji'], ['word', '言葉', 'Word'], ['sentence', '文章', 'Sentence'], ['reverse', '逆引き', 'Reverse']].forEach(([mode, label, title]) => {
+    MODES.forEach(({ mode, label, title, optional }) => {
       const modeStats = ProgressManager.getOverallStatsByMode(mode);
+      // The optional modes appear once they have been used.
+      if (optional && modeStats.practised === 0) return;
       const row = document.createElement('div');
       row.className = 'progress-mode-row';
-      row.innerHTML = `<span class="progress-mode-label" title="${title}">${label}</span>` +
-        `<span>${modeStats.answered}問</span><span>${modeStats.accuracy}%</span>`;
+      const quiz = optional ? '' : `<span>${modeStats.answered}問</span><span>${modeStats.accuracy}%</span>`;
+      const recall = modeStats.recallAnswered === 0 ? ''
+        : `<span class="progress-mode-recall" title="Recalled before seeing the answer">思い出し ${modeStats.recallAnswered}問 ${modeStats.recallAccuracy}%</span>`;
+      row.innerHTML = `<span class="progress-mode-label" title="${title}">${label}</span>${quiz}${recall}`;
       els.modeBreakdown.appendChild(row);
     });
   }
@@ -61,6 +79,9 @@ const ProgressView = (() => {
       const stats = ProgressManager.getGradeStats(mode, grade);
       const percent = ProgressManager.getGradeProgressPercent(mode, grade);
       const status = ProgressManager.getGradeStatus(mode, grade);
+      // Quiz accuracy where there is any, else the share recalled.
+      const [accuracy, accuracyTitle] = stats.answered > 0
+        ? [stats.accuracy, 'Accuracy'] : [stats.recallAccuracy, 'Recalled'];
 
       const row = document.createElement('div');
       row.className = 'grade-row';
@@ -70,7 +91,7 @@ const ProgressView = (() => {
         <span class="grade-row-name">${name}</span>
         <div class="progress-bar"><div class="progress-bar-fill" style="width: ${percent ?? 0}%"></div></div>
         <span class="grade-row-percent">${percent === null ? '—' : `${percent}%`}</span>
-        <span class="grade-row-accuracy">${stats.answered > 0 ? `${stats.accuracy}%` : '—'}</span>
+        <span class="grade-row-accuracy" title="${accuracyTitle}">${stats.practised > 0 ? `${accuracy}%` : '—'}</span>
         <button type="button" class="grade-row-reset" data-grade="${grade}" aria-label="Reset ${name} progress">&times;</button>
       `;
       els.gradeList.appendChild(row);

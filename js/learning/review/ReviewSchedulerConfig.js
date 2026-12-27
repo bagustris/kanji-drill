@@ -50,4 +50,8 @@ const ReviewSchedulerConfig = {
   // what a plain "Good" would, so a truly known item stops coming back as
   // often as one that merely wasn't wrong.
   easyBonus: 1.3,
+
+  // Recalled only after opening a hint. The memory needed help, so the card
+  // comes back sooner than it was due to, never later.
+  hintedIntervalFactor: 0.5,
 };

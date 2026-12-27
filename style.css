@@ -319,6 +319,14 @@ html, body {
   color: var(--muted);
 }
 
+.settings-mode-hint {
+  margin: 0.4rem 0 0;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.settings-mode-hint span { display: block; font-size: 0.65rem; }
+
 .segmented-btn:hover, .segmented-btn:focus-visible {
   border-color: var(--accent);
 }
@@ -582,6 +590,10 @@ html, body {
   color: var(--fg);
 }
 
+.progress-mode-recall { flex: 1; text-align: right; }
+
+.progress-stat.hidden { display: none; }
+
 .progress-history {
   display: flex;
   align-items: center;
@@ -677,6 +689,18 @@ html, body {
   justify-content: center;
   margin-top: 1.2rem;
 }
+
+/* The optional modes: a quieter second row, under its own label. */
+.mode-extra-label {
+  margin: 0.9rem 0 0;
+  font-size: 0.75rem;
+  color: var(--muted);
+  text-align: center;
+}
+
+.mode-extra-label span { display: block; font-size: 0.65rem; }
+.mode-toggle-extra { margin-top: 0.4rem; }
+.mode-toggle-extra .mode-btn { font-size: 0.9rem; padding: 0.45rem 0.3rem; }
 
 .mode-btn {
   position: relative;
@@ -1153,6 +1177,7 @@ html, body {
 .quiz-grade-buttons.hidden { display: none; }
 
 .quiz-grade-btn {
+  position: relative; /* anchors its corner key-badge */
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1188,6 +1213,50 @@ html, body {
 .quiz-grade-good:hover { background: #33824c; }
 .quiz-grade-easy { background: #3576d6; }
 .quiz-grade-easy:hover { background: #2c62b8; }
+
+.quiz-grade-btn:disabled { opacity: 0.3; cursor: not-allowed; }
+
+/* --- Recall cards (no choices) --- */
+
+.recall-actions {
+  display: flex;
+  gap: 0.6rem;
+  margin-top: 1rem;
+}
+
+.recall-actions.hidden { display: none; }
+/* Quick taps on these must not zoom the page or select their text. */
+.recall-actions button,
+.quiz-grade-buttons button { touch-action: manipulation; -webkit-user-select: none; user-select: none; }
+.recall-actions .primary-btn { flex: 2; }
+.recall-actions .secondary-btn { flex: 1; }
+.recall-actions .secondary-btn.hidden { display: none; }
+
+.recall-hint-note {
+  margin: 0.8rem 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.recall-hint-note.hidden { display: none; }
+.recall-hint-note span { display: block; font-size: 0.7rem; }
+
+.quiz-examples.quiz-context { margin-bottom: 1rem; }
+.ex-gloss.hint-gloss { margin-left: 0; text-align: left; }
+
+/* Kanji the same prompt also fits. */
+.quiz-also-correct {
+  margin-top: 0.4rem;
+  font-size: 1.15rem;
+  font-weight: normal;
+  color: var(--fg);
+}
+
+.quiz-also-correct span {
+  margin-left: 0.4rem;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
 
 /* Example words revealed after answering (kanji mode) — the kanji -> 熟語
    association a drill book builds. */

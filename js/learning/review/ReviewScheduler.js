@@ -49,7 +49,8 @@ const ReviewScheduler = (() => {
   // behavior untouched.
   //
   // @param {Object} stats - only `interval` is read, as above.
-  // @param {'again'|'hard'|'good'|'easy'} quality
+  // @param {'again'|'hard'|'good'|'easy'|'hinted'} quality - 'hinted' is a
+  //   recall card answered with the help of a hint.
   // @param {Object} [config=ReviewSchedulerConfig]
   // @returns {number} interval in days.
   function nextIntervalDaysForGrade(stats, quality, config) {
@@ -63,6 +64,8 @@ const ReviewScheduler = (() => {
     // non-"again" grade was picked — the grade's ease only matters once
     // there's a previous interval to multiply.
     if (previous <= 0) return cfg.graduatingIntervalDays;
+
+    if (quality === 'hinted') return Math.max(cfg.graduatingIntervalDays, previous * cfg.hintedIntervalFactor);
 
     const ease = quality === 'hard' ? cfg.hardEaseFactor
       : quality === 'easy' ? cfg.easeFactor * cfg.easyBonus

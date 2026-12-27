@@ -10,6 +10,13 @@ const state = {
   // Learn (flashcard) sessions reuse the cumulative-review pool/screen but
   // self-grade instead of picking from options — see startCumulative/renderQuestion.
   isLearn: false,
+  // Recall sessions: the answer stays hidden until the learner reveals it and
+  // grades themselves. `card` is the current question's RecallCard.
+  isRecall: false,
+  card: null,
+  // Every kanji with its folded primary reading, for spotting prompts that fit
+  // more than one kanji (reverse recall only) — see startSession.
+  kanjiPrompts: [],
   // Search lookup: a read-only Learn-style card deck (no self-grading, no
   // progress recorded) opened from the home screen's search box.
   isLookup: false,
@@ -32,6 +39,8 @@ const state = {
   // "again" (shown in the summary the way missed quiz answers are).
   learnCounts: null,
   learnAgainItems: [],
+  // Recall-only: cards passed with a hint, listed apart from the recalled ones.
+  hintedItems: [],
   // performance.now() stamp taken when the current question finished
   // rendering; nulled once consumed so a re-render can't double-count.
   questionShownAt: null,
@@ -54,6 +63,7 @@ const el = {
     summary: document.getElementById('screen-summary'),
   },
   modeButtons: document.querySelectorAll('.mode-btn'),
+  modeToggles: document.querySelectorAll('.mode-toggle'),
   gradeCounts: document.querySelectorAll('.grade-count'),
   gradeButtons: document.querySelectorAll('.grade-btn'),
   btnQuit: document.getElementById('btn-quit'),
@@ -72,6 +82,11 @@ const el = {
   settingRecallFirst: document.getElementById('setting-recall-first'),
   quizAnswerReveal: document.getElementById('quiz-answer-reveal'),
   quizGradeButtons: document.getElementById('quiz-grade-buttons'),
+  recallActions: document.getElementById('recall-actions'),
+  btnRecallReveal: document.getElementById('btn-recall-reveal'),
+  btnRecallHint: document.getElementById('btn-recall-hint'),
+  recallHintNote: document.getElementById('recall-hint-note'),
+  quizContext: document.getElementById('quiz-context'),
   quizExamples: document.getElementById('quiz-examples'),
   quizClue: document.getElementById('quiz-clue'),
   quizSimilar: document.getElementById('quiz-similar'),
@@ -125,8 +140,30 @@ const el = {
 // into NaN/falsy everywhere a total is checked, so those grades just show
 // "no total" — see registerTotalQuestionCounts() below.
 // Reverse mode drills the same grade files as kanji mode (given a reading +
-// meaning, pick the kanji), so it reuses the kanji counts.
-const COUNT_ATTR = { kanji: 'kanjiCount', word: 'wordCount', sentence: 'sentenceCount', reverse: 'kanjiCount' };
+// meaning, pick the kanji), so it reuses the kanji counts. So does kanji
+// meaning; word meaning uses the word files.
+const COUNT_ATTR = {
+  kanji: 'kanjiCount', word: 'wordCount', sentence: 'sentenceCount', reverse: 'kanjiCount',
+  meaning: 'kanjiCount', wordMeaning: 'wordCount',
+};
+
+// The optional modes test a skill of their own on the same kanji and words, so
+// they load, lay out and summarise their cards like an existing mode. They
+// have no choices to pick from: they are always recall cards.
+const BASE_MODE = { meaning: 'kanji', wordMeaning: 'word' };
+
+function baseMode(mode) {
+  return BASE_MODE[mode] || mode;
+}
+
+function asksMeaning(mode) {
+  return mode === 'meaning' || mode === 'wordMeaning';
+}
+
+// 'quiz', 'learn' or 'recall': what a grade or review button starts.
+function studyModeFor(mode) {
+  return BASE_MODE[mode] ? 'recall' : SettingsManager.get('studyMode');
+}
 
 el.modeButtons.forEach((btn) => {
   btn.addEventListener('click', () => {
@@ -145,24 +182,23 @@ el.modeButtons.forEach((btn) => {
 });
 
 // Every grade button (and the cumulative review button below) launches
-// either the MCQ quiz or a Learn/flashcard session over the same pool,
+// the MCQ quiz, a Learn/flashcard or a recall session over the same pool,
 // depending on the studyMode setting (Settings → モード) — a single global
 // switch rather than a second button cluttering every grade tile.
 el.gradeButtons.forEach((btn) => {
   btn.dataset.mode = 'kanji';
   btn.addEventListener('click', () => {
     const grade = Number(btn.dataset.grade);
-    if (SettingsManager.get('studyMode') === 'learn') startGradeLearn(btn.dataset.mode, grade);
-    else startGrade(btn.dataset.mode, grade);
+    startGrade(btn.dataset.mode, grade, studyModeFor(btn.dataset.mode));
   });
 });
 
 el.btnReview.addEventListener('click', () => {
-  startCumulative(getSelectedMode(), { isLearn: SettingsManager.get('studyMode') === 'learn' });
+  startCumulative(getSelectedMode());
 });
 
 el.btnReviewWeak.addEventListener('click', () => {
-  startCumulative(getSelectedMode(), { isLearn: SettingsManager.get('studyMode') === 'learn', weak: true });
+  startCumulative(getSelectedMode(), { weak: true });
 });
 
 // The recommendation banner is a shortcut to an action that already exists
@@ -187,6 +223,8 @@ el.quizContinue.addEventListener('click', () => {
 el.quizGradeButtons.querySelectorAll('.quiz-grade-btn').forEach((btn) => {
   btn.addEventListener('click', () => gradeCard(btn.dataset.quality));
 });
+el.btnRecallReveal.addEventListener('click', revealRecallCard);
+el.btnRecallHint.addEventListener('click', showRecallHint);
 
 // The grade name shown in the dashboard (e.g. "3年生") is read straight off
 // the matching grade button rather than duplicated in a lookup table — strip
@@ -206,12 +244,9 @@ function registerTotalQuestionCounts() {
   el.gradeButtons.forEach((btn) => {
     const grade = Number(btn.dataset.grade);
     const counts = btn.querySelector('.grade-count');
-    ProgressManager.setTotalQuestions('kanji', grade, parseInt(counts.dataset.kanjiCount, 10));
-    ProgressManager.setTotalQuestions('word', grade, parseInt(counts.dataset.wordCount, 10));
-    ProgressManager.setTotalQuestions('sentence', grade, parseInt(counts.dataset.sentenceCount, 10));
-    // Reverse mode covers the same kanji set, so its per-grade total matches
-    // kanji mode — needed for the dashboard's completion percentage.
-    ProgressManager.setTotalQuestions('reverse', grade, parseInt(counts.dataset.kanjiCount, 10));
+    Object.entries(COUNT_ATTR).forEach(([mode, attr]) => {
+      ProgressManager.setTotalQuestions(mode, grade, parseInt(counts.dataset[attr], 10));
+    });
   });
 }
 
@@ -257,7 +292,7 @@ function renderRecommendation(mode, leechCount) {
     .map((btn) => {
       const grade = Number(btn.dataset.grade);
       const stats = ProgressManager.getGradeStats(mode, grade);
-      return { grade, name: gradeDisplayName(grade), answered: stats.answered, accuracy: stats.accuracy };
+      return { grade, name: gradeDisplayName(grade), answered: stats.practised, accuracy: stats.practisedAccuracy };
     });
   const rec = RecommendationEngine.recommend({ grades, leechCount });
   el.recommendationText.innerHTML = `${rec.text}<span>${rec.sub}</span>`;
@@ -278,6 +313,15 @@ function renderRecommendation(mode, leechCount) {
 // mid-question could hide a meaning that was supposed to be force-shown
 // until the next card re-rendered.
 function applyMeaningVisibility() {
+  // On a recall card the meaning follows the card, not the setting: it is
+  // either part of the prompt, or shown at the reveal, or a hint the learner
+  // asks for. When it is the answer, renderRecallAnswer() shows it instead.
+  if (state.isRecall) {
+    const visible = state.card !== null && !asksMeaning(state.mode) && RecallPrompt.shows(state.mode, 'meaning', RecallCard.isRevealed(state.card));
+    el.quizMeaning.classList.toggle('hidden', !visible);
+    el.quizComposition.classList.remove('hide-meanings');
+    return;
+  }
   const q = state.questions[state.index];
   const isReverse = state.mode === 'reverse';
   const leech = q && ProgressManager.isLeech(ProgressManager.getQuestionId(state.mode, q.sourceGrade, q.text));
@@ -420,7 +464,8 @@ function initSettingsPanel() {
     // Only re-render if this question's examples were already revealed
     // (options disabled) — toggling the setting on before answering must not
     // reveal them early and give away the reading.
-    const answered = state.screen === 'quiz' && el.quizOptions.children[0] && el.quizOptions.children[0].disabled;
+    const answered = state.screen === 'quiz' && (state.isRecall ? RecallCard.isRevealed(state.card)
+      : el.quizOptions.children[0] && el.quizOptions.children[0].disabled);
     if (answered) {
       const q = state.questions[state.index];
       renderExamples(q);
@@ -447,7 +492,7 @@ function initSettingsPanel() {
     // Redraw the kanji already on screen — safe before or after answering,
     // since neither the animation nor the plain character gives away the
     // reading being quizzed.
-    if (state.screen === 'quiz' && state.mode === 'kanji') {
+    if (state.screen === 'quiz' && baseMode(state.mode) === 'kanji') {
       renderKanjiPrompt(state.questions[state.index].text, renderGen);
     }
   });
@@ -459,7 +504,9 @@ function initSettingsPanel() {
     // clue is only added once the question has been answered.
     el.quizComposition.classList.add('hidden');
     el.quizComposition.textContent = '';
-    if (state.screen === 'quiz' && state.mode === 'kanji') {
+    // On a recall card the parts are a hint, so they wait for the reveal.
+    if (state.screen === 'quiz' && baseMode(state.mode) === 'kanji'
+      && (!state.isRecall || RecallCard.isRevealed(state.card))) {
       renderKanjiComposition(state.questions[state.index].text, renderGen);
     }
   });
@@ -739,7 +786,7 @@ function wordDisplayReading(q) {
 // "learning". Word mode's readings need the same dot-reinsertion
 // wordDisplayReadingFor() does for the single quizzed reading.
 function allReadingsHTML(q) {
-  const readings = state.mode === 'word'
+  const readings = baseMode(state.mode) === 'word'
     ? q.allReadings.map((r) => wordDisplayReadingFor(q.text, r))
     : q.allReadings;
   return readings.map(readingHTML).join('<span class="reading-sep">、</span>');
@@ -778,7 +825,7 @@ function pickQuestions(itemList, mode, count) {
   const rest = candidates.filter((c) => !due.includes(c));
 
   const picked = [...due];
-  const apart = mode === 'kanji' || mode === 'reverse';
+  const apart = ['kanji', 'reverse'].includes(baseMode(mode));
   const fresh = rest.filter((c) => !ProgressManager.isSeen(c.id));
   const newKanji = [];
   const metToday = apart ? ProgressManager.getFirstSeenToday(mode) : [];
@@ -1098,6 +1145,26 @@ function buildCard(target, mode) {
   };
 }
 
+// A recall card is the Learn card of its base mode, plus what a prompt that
+// hides the answer needs: for a kanji to be remembered, a word that
+// tells it apart from others with its reading, and the kanji that fit anyway.
+function buildRecallCard(target, mode) {
+  const base = baseMode(mode);
+  if (base !== 'reverse') return { ...buildCard(target, base), glosses: RecallPrompt.glosses(target.meaning) };
+  const card = buildReverseCard(target);
+  const examples = [...quizExamples(target, primaryReading(target)), ...(target.examples || [])];
+  return {
+    ...card,
+    // Some meanings name the kanji itself: "insect (as in 昆虫)".
+    meaning: RecallPrompt.mask(card.meaning, card.text),
+    contexts: RecallPrompt.contexts(card.text, examples),
+    alternatives: RecallPrompt.alternatives(
+      { kanji: card.text, reading: toHiragana(primaryReading(target)), meaning: target.meaning },
+      state.kanjiPrompts,
+    ),
+  };
+}
+
 function buildReverseCard(target) {
   const kanji = itemText(target);
   const reading = gradeScript(target, primaryReading(target));
@@ -1120,6 +1187,8 @@ const MODE_FILE = {
   kanji: { dir: 'kanji', prefix: 'kyoiku-grade' },
   reverse: { dir: 'kanji', prefix: 'kyoiku-grade' },
   word: { dir: 'words', prefix: 'kyoiku-words' },
+  meaning: { dir: 'kanji', prefix: 'kyoiku-grade' },
+  wordMeaning: { dir: 'words', prefix: 'kyoiku-words' },
   sentence: { dir: 'sentences', prefix: 'kyoiku-sentences' },
 };
 
@@ -1190,11 +1259,16 @@ function loadSimilarKanji() {
 }
 
 async function loadData(mode, grade) {
-  const entries = await fetchGradeFile(mode, grade);
+  let entries = await fetchGradeFile(mode, grade);
+  // Nothing to recall without a meaning, so such an entry is never asked.
+  if (asksMeaning(mode)) {
+    entries = entries.filter((entry) => RecallPrompt.glosses(entry.meaning).length > 0);
+  }
+  const usesKanjiFile = ['kanji', 'reverse'].includes(baseMode(mode));
   const [types, readingExamples] = await Promise.all([
     mode === 'kanji' ? loadReadingTypes() : {},
-    mode === 'kanji' || mode === 'reverse' ? loadReadingExamples() : {},
-    mode === 'kanji' || mode === 'reverse' ? loadSimilarKanji() : null,
+    usesKanjiFile ? loadReadingExamples() : {},
+    usesKanjiFile ? loadSimilarKanji() : null,
   ]);
   return entries.map((entry) => ({
     ...entry,
@@ -1206,7 +1280,7 @@ async function loadData(mode, grade) {
     // the word's own text), so options drop it. See coreReading()/
     // wordCoreReading() for why each mode needs its own stripping logic.
     readings: mode === 'sentence' ? entry.readings.map(coreReading)
-      : mode === 'word' ? entry.readings.map((r) => wordCoreReading(entry.word, r))
+      : baseMode(mode) === 'word' ? entry.readings.map((r) => wordCoreReading(entry.word, r))
       : entry.readings,
   }));
 }
@@ -1218,7 +1292,7 @@ async function loadData(mode, grade) {
 function studiedGrades(mode) {
   return [...el.gradeButtons]
     .map((btn) => Number(btn.dataset.grade))
-    .filter((grade) => isGradeAvailable(grade, mode) && ProgressManager.getGradeStats(mode, grade).answered > 0);
+    .filter((grade) => isGradeAvailable(grade, mode) && ProgressManager.getGradeStats(mode, grade).practised > 0);
 }
 
 function isGradeAvailable(grade, mode) {
@@ -1248,7 +1322,7 @@ function renderReviewButton(leechCount) {
   // No English gloss here (unlike にがて below) — with the two buttons sitting
   // side by side, "Quiz" next to にがて's own gloss reads as clutter, and
   // クイズ needs no translation the way the less obvious にがて does.
-  el.reviewBtnLabel.textContent = SettingsManager.get('studyMode') === 'learn' ? 'まなぶ' : 'クイズ';
+  el.reviewBtnLabel.textContent = { learn: 'まなぶ', recall: '思い出す' }[studyModeFor(mode)] || 'クイズ';
   renderReviewWeakButton(mode, leechCount ?? ProgressManager.getLeechCount(mode));
 }
 
@@ -1261,26 +1335,22 @@ function renderReviewWeakButton(mode, leechCount) {
   el.reviewWeakCount.textContent = leechCount === 0
     ? 'にがてはまだありません'
     : `${leechCount}問`;
-  el.reviewWeakBtnLabel.innerHTML = SettingsManager.get('studyMode') === 'learn'
-    ? 'まなぶ<span>Learn weak spots</span>'
-    : 'にがて<span>Weak spot</span>';
+  el.reviewWeakBtnLabel.innerHTML = {
+    learn: 'まなぶ<span>Learn weak spots</span>',
+    recall: '思い出す<span>Recall weak spots</span>',
+  }[studyModeFor(mode)] || 'にがて<span>Weak spot</span>';
 }
 
-async function startGrade(mode, grade) {
-  await startSession(mode, { grade, load: () => loadData(mode, grade) });
-}
-
-// The per-grade Learn entry point (studyMode: 'learn' — see the grade-button
-// click handler above): flashcards over a single grade's *entire* pool,
-// available whether or not that grade has ever been quizzed. This is
-// deliberately not gated on studiedGrades() the way startCumulative()
-// below is — its whole point is to let a learner preview a fresh grade
-// before ever taking its quiz, which a studied-only gate would make
-// impossible (see the isLearn design discussion: flashcards that only ever
-// cover material you've already quizzed are just a second quiz UI, not a
-// pre-study step).
-async function startGradeLearn(mode, grade) {
-  await startSession(mode, { grade, isLearn: true, load: () => loadData(mode, grade) });
+// One grade's session. `studyMode` is what the grade button starts (see
+// studyModeFor()): the quiz, or cards over the same *entire* pool, available
+// whether or not that grade has ever been quizzed. Learn is deliberately not
+// gated on studiedGrades() the way startCumulative() below is — its whole
+// point is to let a learner preview a fresh grade before ever taking its quiz,
+// which a studied-only gate would make impossible (see the isLearn design
+// discussion: flashcards that only ever cover material you've already quizzed
+// are just a second quiz UI, not a pre-study step).
+async function startGrade(mode, grade, studyMode) {
+  await startSession(mode, { grade, studyMode, load: () => loadData(mode, grade) });
 }
 
 // Shared loader for every cumulative-review variant (quiz/learn, all/にがて
@@ -1301,37 +1371,45 @@ function leechPickPool(mode) {
   ));
 }
 
-// Every cumulative-review/learn variant funnels through here — quiz or
-// Learn (`isLearn`), over everything studied so far (`weak: false`, the
-// startReview/startLearn behavior: spaced-repetition upkeep of material
-// already introduced, as opposed to startGradeLearn's job of introducing a
-// single fresh grade before its first quiz) or narrowed to just this
-// learner's stubborn kanji (`weak: true`, the startWeakReview/startWeakLearn
-// behavior — startSession's pickPool narrows *which questions get picked* to
+// Every cumulative-review variant funnels through here — quiz, Learn or
+// recall, over everything studied so far (`weak: false`: spaced-repetition
+// upkeep of material already introduced, as opposed to a grade button's job of
+// introducing a single fresh grade before its first quiz) or narrowed to just
+// this learner's stubborn kanji (`weak: true` — startSession's pickPool narrows *which questions get picked* to
 // leeches only via leechPickPool, mirroring a teacher spending review time on
 // a learner's weak spots instead of re-drilling everything).
-async function startCumulative(mode, { isLearn = false, weak = false } = {}) {
+async function startCumulative(mode, { weak = false } = {}) {
   const grades = studiedGrades(mode);
   if (grades.length === 0) return;
   await startSession(mode, {
     grade: null,
     isReview: true,
-    isLearn,
+    studyMode: studyModeFor(mode),
     load: cumulativeLoader(mode, grades),
     pickPool: weak ? leechPickPool(mode) : null,
   });
 }
 
-async function startSession(mode, { grade, isReview = false, isLearn = false, load, pickPool = null }) {
+async function startSession(mode, { grade, isReview = false, studyMode, load, pickPool = null }) {
   el.loadError.classList.add('hidden');
   try {
     state.mode = mode;
     state.grade = grade;
     state.isReview = isReview;
-    state.isLearn = isLearn;
+    state.isLearn = studyMode === 'learn';
+    state.isRecall = studyMode === 'recall';
+    state.card = null;
     state.isLookup = false;
     const myLookupGen = ++lookupGen; // cancels a still-loading lookup
     state.itemList = await load();
+    // A reading and meaning can fit a kanji from any grade. Without the full
+    // index, only this round's own grades are checked.
+    if (state.isRecall && baseMode(mode) === 'reverse') {
+      const all = await loadKanjiIndex().catch(() => state.itemList);
+      state.kanjiPrompts = all.map((entry) => ({
+        kanji: entry.kanji, reading: toHiragana(primaryReading(entry)), meaning: entry.meaning,
+      }));
+    }
     // A lookup opened while this session was still loading wins (it's the
     // later, deliberate action); don't overwrite it with a stale round.
     if (lookupGen !== myLookupGen) return;
@@ -1364,6 +1442,7 @@ function startRound() {
   const count = Math.min(roundSize, pool.length);
   const picks = pickQuestions(pool, state.mode, count);
   state.questions = picks.map((entry) => {
+    if (state.isRecall) return buildRecallCard(entry, state.mode);
     if (state.isLearn) {
       return state.mode === 'reverse' ? buildReverseCard(entry) : buildCard(entry, state.mode);
     }
@@ -1377,6 +1456,7 @@ function startRound() {
   state.correctItems = [];
   state.learnCounts = { again: 0, hard: 0, good: 0, easy: 0 };
   state.learnAgainItems = [];
+  state.hintedItems = [];
   showScreen('quiz');
   renderQuestion();
 }
@@ -1395,6 +1475,18 @@ const LEARN_INSTRUCTION_TEXT = {
   reverse: ['この読み方の漢字', 'Kanji for this reading'],
 };
 const LEARN_DEFAULT_INSTRUCTION = ['読み方', 'Reading — grade yourself below'];
+
+// Before the reveal: what to recall. Any listed answer counts, so a card with
+// several right answers (虫 むし / チュウ) is still fair to grade.
+const RECALL_INSTRUCTION_TEXT = {
+  kanji: ['読み方を思い出そう', 'Recall a reading — any one of them counts'],
+  word: ['読み方を思い出そう', 'Recall how the word is read'],
+  sentence: ['赤字の読み方を思い出そう', 'Recall the reading of the bold red part'],
+  reverse: ['この読み方の漢字を思い出そう', 'Recall the kanji for this reading'],
+  meaning: ['意味を思い出そう', 'Recall the meaning — any one of them counts'],
+  wordMeaning: ['意味を思い出そう', 'Recall the meaning — any one of them counts'],
+};
+const RECALL_GRADE_TEXT = ['答えを見る前に思い出せた？', 'Did you recall it before the answer? If not, choose Again'];
 
 // Bumped every time a question renders. An audio-gated auto-advance captures
 // this at answer time and only fires if it still matches — so a spoken reading
@@ -1469,7 +1561,7 @@ function animateStrokeOrder(svg) {
   });
 }
 
-// Fills #quiz-kanji with an animated stroke-order SVG once fetched, or the
+// Fills `target` with an animated stroke-order SVG once fetched, or the
 // plain character if this kanji has no stroke data. myGen guards against a
 // slow fetch resolving after the learner has already advanced to (or the
 // round has rendered) a different question. Called only when the
@@ -1715,12 +1807,12 @@ async function renderKanjiComposition(char, myGen, force = false) {
 
 function drawKanjiComposition(char, parts, partData) {
   const q = state.questions[state.index];
-  const answered = state.isLearn || state.lastAnswer !== null;
+  const answered = state.isLearn || state.lastAnswer !== null || (state.isRecall && RecallCard.isRevealed(state.card));
   const labelHTML = (part) => {
     const meaning = partData.exceptions?.[char]?.[part] ?? partData.labels?.[part];
     const sound = answered && partData.sounds?.[char]?.[part]?.some((r) => toHiragana(r) === toHiragana(q.correctReading));
     return (meaning ? `<span class="part-meaning">${escapeHtml(meaning)}</span>` : '')
-      + (sound ? `<span class="part-sound">${escapeHtml(state.isLearn ? q.correctReading : displayReading(q, q.correctReading))}<span>おなじ音 Same sound</span></span>` : '');
+      + (sound ? `<span class="part-sound">${escapeHtml(q.options ? displayReading(q, q.correctReading) : q.correctReading)}<span>おなじ音 Same sound</span></span>` : '');
   };
   // Same KANJI_PART_COLORS, same index — this line is the legend for the
   // colors colorizeKanjiComponents just applied to the glyph's own strokes.
@@ -1741,7 +1833,7 @@ function drawKanjiComposition(char, parts, partData) {
 function renderClue(q, leech) {
   el.quizClue.innerHTML = '';
   el.quizClue.classList.add('hidden');
-  if (!leech || state.isLearn) return;
+  if (!leech || state.isLearn || state.isRecall) return;
   if (state.mode !== 'kanji' && state.mode !== 'word') return;
   const rows = [];
   const hook = ProgressManager.getHook(q.text);
@@ -1758,9 +1850,11 @@ function renderClue(q, leech) {
 }
 
 // Blanks the answer's reading, in either kana script, out of a memory hook.
-function maskReading(hook, q) {
+// `readings`: every reading that would be a right answer.
+function maskReading(hook, q, readings = [q.correctReading]) {
   const fold = (text) => text.replace(/[\u30A1-\u30F6]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60));
-  const parts = [q.correctReading.replace(/\./g, ''), q.correctReading.split('.')[0]];
+  const parts = readings.flatMap((reading) => [reading.replace(/\./g, ''), reading.split('.')[0]])
+    .sort((a, b) => b.length - a.length);
   let masked = hook;
   parts.filter(Boolean).forEach((part) => {
     const needle = fold(part);
@@ -1775,7 +1869,7 @@ function maskReading(hook, q) {
 
 // After a miss: the learner reads or writes a story for this kanji or word.
 function renderHook(q) {
-  if (state.mode === 'sentence') return;
+  if (baseMode(state.mode) === 'sentence') return;
   el.quizHookInput.value = ProgressManager.getHook(q.text);
   el.quizHook.classList.remove('hidden');
 }
@@ -1795,6 +1889,200 @@ function revealChoices() {
   el.quizOptions.classList.remove('hidden');
 }
 
+// --- Recall cards ---------------------------------------------------------
+// Prompt -> reveal -> one self-grade, with no choices at any point. RecallCard
+// decides which presses count and RecallPrompt what may show before the
+// reveal; the functions here only draw that.
+
+function renderRecallCard(q) {
+  state.card = RecallCard.create(performance.now());
+  drawPrompt(q, false);
+  const [main, sub] = RECALL_INSTRUCTION_TEXT[state.mode];
+  el.quizInstruction.innerHTML = `${main}<span>${sub}</span>`;
+  el.quizMeaning.textContent = q.meaning;
+  applyMeaningVisibility();
+  renderContext(q);
+  el.recallActions.classList.remove('hidden');
+  offerRecallHint(q, renderGen);
+  if (RecallPrompt.shows(state.mode, 'readings', false)) speakReading(q.reading);
+}
+
+// Clears everything a recall card adds to the quiz screen. Runs for every
+// question, so no other mode starts with a leftover.
+function clearRecallCard() {
+  state.card = null;
+  el.recallActions.classList.add('hidden');
+  el.btnRecallHint.classList.add('hidden');
+  el.recallHintNote.classList.add('hidden');
+  el.quizContext.classList.add('hidden');
+  el.quizContext.innerHTML = '';
+  el.quizGradeButtons.querySelectorAll('.quiz-grade-btn').forEach((btn) => { btn.disabled = false; });
+}
+
+// A word using the kanji, with the kanji blanked out.
+function renderContext(q) {
+  if (!q.contexts || q.contexts.length === 0) return;
+  const rows = q.contexts.map((c) => `<li><span class="ex-word">${escapeHtml(c.word)}</span>`
+    + `<span class="ex-reading">${escapeHtml(c.reading)}</span><span class="ex-gloss">${escapeHtml(c.gloss)}</span></li>`).join('');
+  el.quizContext.innerHTML = `<div class="quiz-examples-label">〇に入る漢字<span>The kanji that fits 〇</span></div><ul>${rows}</ul>`;
+  el.quizContext.classList.remove('hidden');
+}
+
+// The hint for a card, as text rows; [] when there is nothing useful to offer.
+// It helps without giving the answer: whatever counts as right is blanked out.
+async function recallHintRows(q) {
+  const base = baseMode(state.mode);
+  const rows = [];
+  if (asksMeaning(state.mode)) {
+    if (base === 'kanji') rows.push(await partsHint(q));
+    else if (q.examples[0]) rows.push(escapeHtml(q.examples[0].sentence));
+  } else if (base === 'reverse') {
+    const strokes = countStrokes(await fetchKanjivgSvg(q.text));
+    if (strokes) rows.push(`${strokes}画<span class="ex-gloss">${strokes} stroke${strokes === 1 ? '' : 's'}</span>`);
+  } else {
+    rows.push(`<span class="ex-gloss hint-gloss">${escapeHtml(q.meaning)}</span>`);
+  }
+  if (base !== 'sentence') {
+    const hook = ProgressManager.getHook(q.text);
+    const safe = asksMeaning(state.mode) ? RecallPrompt.mask(hook, q.glosses.map(RecallPrompt.normalizeGloss))
+      : base === 'reverse' ? RecallPrompt.mask(hook, q.text)
+      : maskReading(hook, q, q.allReadings);
+    if (safe) rows.push(`<span class="ex-hook">${escapeHtml(safe)}</span>`);
+  }
+  return rows.filter(Boolean);
+}
+
+// "氵 water + 青 blue". A part whose label is the answer itself keeps no label.
+async function partsHint(q) {
+  const [svgText, partData] = await Promise.all([fetchKanjivgSvg(q.text), loadKanjiParts()]);
+  const accepted = new Set(q.glosses.map(RecallPrompt.normalizeGloss));
+  return parseKanjiComposition(svgText).map((part) => {
+    const label = partData.exceptions?.[q.text]?.[part] ?? partData.labels?.[part] ?? '';
+    const shown = accepted.has(RecallPrompt.normalizeGloss(label)) ? '' : ` ${label}`;
+    return escapeHtml(`${part}${shown}`);
+  }).join(' + ');
+}
+
+function countStrokes(svgText) {
+  return svgText ? (svgText.match(/<path\b/g) || []).length : 0;
+}
+
+// The button only appears once there is a hint to give.
+async function offerRecallHint(q, myGen) {
+  const rows = await recallHintRows(q);
+  if (renderGen !== myGen || !state.card || state.card.phase !== 'prompt' || rows.length === 0) return;
+  q.hintRows = rows;
+  el.btnRecallHint.classList.remove('hidden');
+}
+
+function showRecallHint() {
+  const q = state.questions[state.index];
+  if (!state.card || state.card.phase !== 'prompt' || !q.hintRows) return;
+  state.card = RecallCard.takeHint(state.card);
+  el.btnRecallHint.classList.add('hidden');
+  el.quizClue.innerHTML = `<div class="quiz-examples-label">ヒント<span>Hint</span></div><ul>${q.hintRows.map((row) => `<li>${row}</li>`).join('')}</ul>`;
+  el.quizClue.classList.remove('hidden');
+  el.recallHintNote.classList.remove('hidden');
+}
+
+function revealRecallCard() {
+  if (!state.card) return;
+  const card = RecallCard.reveal(state.card, performance.now());
+  if (card === state.card) return;
+  state.card = card;
+  const q = state.questions[state.index];
+  const base = baseMode(state.mode);
+
+  el.recallActions.classList.add('hidden');
+  if (base === 'sentence') drawPrompt(q, true);
+  applyMeaningVisibility();
+  renderRecallAnswer(q);
+  if (base === 'kanji') renderKanjiComposition(q.text, renderGen);
+  renderExamples(q);
+  if (ProgressManager.getHook(q.text) || q.isRetry) renderHook(q);
+
+  const [main, sub] = RECALL_GRADE_TEXT;
+  el.quizInstruction.innerHTML = `${main}<span>${sub}</span>`;
+  const allowed = RecallCard.allowedQualities(card);
+  el.quizGradeButtons.querySelectorAll('.quiz-grade-btn').forEach((btn) => { btn.disabled = !allowed.includes(btn.dataset.quality); });
+  el.quizGradeButtons.classList.remove('hidden');
+
+  if (!RecallPrompt.shows(state.mode, 'readings', false)) {
+    speakReading(base === 'sentence' ? q.sentence : base === 'word' ? wordFullReading(q) : q.correctReading);
+  }
+}
+
+function renderRecallAnswer(q) {
+  const base = baseMode(state.mode);
+  const readings = `<div class="quiz-all-readings">${allReadingsHTML(q)}</div>`;
+  const also = q.alternatives && q.alternatives.length > 0
+    ? `<div class="quiz-also-correct">${escapeHtml(q.alternatives.join('・'))} も正解<span>Also correct</span></div>` : '';
+  if (asksMeaning(state.mode)) {
+    el.quizAnswerReveal.innerHTML = `${q.glosses.map(escapeHtml).join('<span class="reading-sep">/</span>')}${readings}`;
+  } else if (base === 'reverse') {
+    el.quizAnswerReveal.innerHTML = `${escapeHtml(q.text)}${readings}${also}`;
+  } else if (base === 'sentence') {
+    // The reading is the furigana now shown in the sentence itself.
+    return;
+  } else {
+    el.quizAnswerReveal.innerHTML = allReadingsHTML(q);
+  }
+  el.quizAnswerReveal.classList.toggle('is-reading', base !== 'reverse');
+  el.quizAnswerReveal.classList.remove('hidden');
+}
+
+function gradeRecallCard(quality) {
+  const card = RecallCard.grade(state.card, quality, performance.now());
+  if (card === state.card) return;
+  state.card = card;
+  const q = state.questions[state.index];
+
+  // A repeat within the round is practice only, as in the quiz: the first try
+  // is the one that is recorded and scored.
+  if (!q.isRetry) {
+    ProgressManager.recordLearnAnswer(state.mode, q.sourceGrade, q.text, quality, { recall: true, hinted: card.hinted });
+    if (quality === 'again') state.learnAgainItems.push(q);
+    else if (card.hinted) state.hintedItems.push(q);
+    else state.score++;
+  }
+  // Ask a miss again three cards later (or at the end), until it is recalled.
+  if (quality === 'again') state.questions.splice(state.index + 4, 0, { ...q, isRetry: true });
+
+  renderDashboard();
+  advanceQuestion();
+}
+
+// Draws the prompt of the current question. `showAnswer`: put the reading over
+// the sentence's target (Learn mode, or a revealed recall card).
+//
+// Reverse prompts a reading (rendered through readingHTML so an okurigana
+// dot becomes the styled span); sentence highlights the target in its
+// sentence; word shows the bare word as-is (the reading, with its
+// okurigana, is quizzed in the options); kanji goes through
+// renderKanjiPrompt so the stroke-animation setting is respected.
+function drawPrompt(q, showAnswer) {
+  const base = baseMode(state.mode);
+  if (base === 'reverse') {
+    el.quizKanji.innerHTML = readingHTML(q.reading);
+  } else if (base === 'sentence') {
+    const { kanjiPart } = splitOkurigana(q.target);
+    el.quizKanji.innerHTML = highlightTarget(q.sentence, q.target, showAnswer ? furiganaHTML(kanjiPart, q.correctReading) : undefined);
+  } else if (base === 'kanji') {
+    renderKanjiPrompt(q.text, renderGen);
+  } else if (splitOkurigana(q.text).okurigana && state.mode === 'word') {
+    // An inflected word (早める) shows its own okurigana directly here, the
+    // same way sentence mode's target word does inside its sentence — so
+    // only the kanji part is highlighted, and only the kanji part's reading
+    // is quizzed (see wordCoreReading()). A plain compound (学校) has no
+    // okurigana to give away, so it falls through to the plain branch below
+    // unstyled, same as before this word ever had a kana suffix to worry
+    // about. A word asked for its meaning is asked as a whole.
+    el.quizKanji.innerHTML = highlightTarget(q.text, q.text);
+  } else {
+    el.quizKanji.textContent = q.text;
+  }
+}
+
 function renderQuestion() {
   renderGen++;
   state.recallMs = null;
@@ -1803,7 +2091,8 @@ function renderQuestion() {
   el.quizHook.classList.add('hidden');
   el.quizHookInput.value = '';
   const q = state.questions[state.index];
-  const isReverse = state.mode === 'reverse';
+  const base = baseMode(state.mode);
+  const isReverse = base === 'reverse';
   // Cut off any reading still being spoken from the previous question's reveal
   // so audio never bleeds across the auto-advance.
   AudioPlayer.stop();
@@ -1812,10 +2101,11 @@ function renderQuestion() {
   const counter = `${state.index + 1} / ${state.questions.length}`;
   el.quizProgress.textContent = state.isLookup ? `けんさく ${counter}`
     : state.isLearn ? `まなぶ ${counter}`
+    : state.isRecall ? `思い出す ${counter}`
     : state.isReview ? `ふくしゅう ${counter}`
     : counter;
-  el.quizKanji.classList.toggle('is-word', state.mode === 'word');
-  el.quizKanji.classList.toggle('is-sentence', state.mode === 'sentence');
+  el.quizKanji.classList.toggle('is-word', base === 'word');
+  el.quizKanji.classList.toggle('is-sentence', base === 'sentence');
   el.quizKanji.classList.toggle('is-reverse', isReverse);
   // Kanji-mode-only hint (see renderKanjiComposition below) — cleared here
   // unconditionally and re-populated only in the kanji branch below, the same
@@ -1823,38 +2113,7 @@ function renderQuestion() {
   el.quizComposition.classList.add('hidden');
   el.quizComposition.textContent = '';
   state.lastAnswer = null;
-  // Reverse prompts a reading (rendered through readingHTML so an okurigana
-  // dot becomes the styled span); sentence highlights the target in its
-  // sentence; word shows the bare word as-is (the reading, with its
-  // okurigana, is quizzed in the options); kanji goes through
-  // renderKanjiPrompt so the stroke-animation setting is respected.
-  if (isReverse) {
-    el.quizKanji.innerHTML = readingHTML(q.reading);
-  } else if (state.mode === 'sentence') {
-    // Learn mode shows the answer immediately (no flip step), so the
-    // furigana goes up front instead of waiting for a reveal.
-    if (state.isLearn) {
-      const { kanjiPart } = splitOkurigana(q.target);
-      el.quizKanji.innerHTML = highlightTarget(q.sentence, q.target, furiganaHTML(kanjiPart, q.correctReading));
-    } else {
-      el.quizKanji.innerHTML = highlightTarget(q.sentence, q.target);
-    }
-  } else if (state.mode === 'kanji') {
-    renderKanjiPrompt(q.text, renderGen);
-    renderKanjiComposition(q.text, renderGen);
-  } else if (splitOkurigana(q.text).okurigana) {
-    // An inflected word (早める) shows its own okurigana directly here, the
-    // same way sentence mode's target word does inside its sentence — so
-    // only the kanji part is highlighted, and only the kanji part's reading
-    // is quizzed (see wordCoreReading()). A plain compound (学校) has no
-    // okurigana to give away, so it falls through to the plain branch below
-    // unstyled, same as before this word ever had a kana suffix to worry
-    // about.
-    el.quizKanji.innerHTML = highlightTarget(q.text, q.text);
-  } else {
-    el.quizKanji.textContent = q.text;
-  }
-  el.quizMeaning.textContent = q.meaning;
+  clearRecallCard();
   // A leech (a kanji this learner keeps missing) gets extra scaffolding: its
   // meaning is shown as a hint even when the setting is off, and the card is
   // flagged so a "weak spot" marker appears — mirroring a teacher spending
@@ -1865,20 +2124,35 @@ function renderQuestion() {
     const { days, needed } = ProgressManager.getWeakProgress(ProgressManager.getQuestionId(state.mode, q.sourceGrade, q.text));
     el.quizLeechBadge.querySelector('span').textContent = `Weak spot · ${days}/${needed} days`;
   }
-  renderClue(q, leech);
-  // See applyMeaningVisibility() for the show/hide rule (reverse/leech/Learn
-  // always force it visible; forward quiz-mode questions honor the setting).
-  applyMeaningVisibility();
-
-  // Example words are revealed only after answering in quiz mode (before
-  // that they could give the reading away) and immediately in Learn mode —
-  // clear/hide them for each new question either way; the isLearn branch
-  // below re-populates them right away via renderExamples.
+  // Example words are revealed only after answering in quiz and recall mode
+  // (before that they could give the reading away) and immediately in Learn
+  // mode — clear/hide them for each new question either way; the isLearn
+  // branch below re-populates them right away via renderExamples.
   el.quizExamples.innerHTML = '';
   el.quizExamples.classList.add('hidden');
   el.quizSimilar.textContent = '';
   el.quizSimilar.classList.add('hidden');
   renderUsage(q);
+  renderClue(q, leech);
+
+  if (state.isRecall) {
+    el.quizOptions.classList.add('hidden');
+    el.quizOptions.innerHTML = '';
+    el.quizGradeButtons.classList.add('hidden');
+    el.quizAnswerReveal.classList.add('hidden');
+    el.quizAnswerReveal.innerHTML = '';
+    // Not timed: the grade is the learner's own.
+    state.questionShownAt = null;
+    renderRecallCard(q);
+    return;
+  }
+
+  drawPrompt(q, state.isLearn);
+  if (state.mode === 'kanji') renderKanjiComposition(q.text, renderGen);
+  el.quizMeaning.textContent = q.meaning;
+  // See applyMeaningVisibility() for the show/hide rule (reverse/leech/Learn
+  // always force it visible; forward quiz-mode questions honor the setting).
+  applyMeaningVisibility();
 
   if (state.isLearn) {
     // Learn mode flow: the answer is shown immediately (no flip step) along
@@ -1979,9 +2253,9 @@ function getNavGroups() {
   if (state.screen === 'home') {
     const grids = document.querySelectorAll('.grade-grid');
     return [
-      // cols tracks the on-screen layout: the mode toggle is a single flex
-      // row, so its column count is however many mode buttons there are.
-      { items: enabledItems(el.modeButtons), cols: el.modeButtons.length },
+      // cols tracks the on-screen layout: each mode toggle is a single flex
+      // row, so its column count is however many mode buttons it has.
+      ...[...el.modeToggles].map((row) => ({ items: enabledItems(row.children), cols: row.children.length })),
       { items: enabledItems(grids[0].children), cols: 2 },
       { items: enabledItems(grids[1].children), cols: 2 },
       // The single review button is disabled until a grade has been studied
@@ -1996,6 +2270,12 @@ function getNavGroups() {
     // flip step to navigate through.
     if (state.isLearn) {
       return [{ items: [el.btnQuit], cols: 1 }, { items: [...el.quizGradeButtons.children], cols: 4 }];
+    }
+    if (state.isRecall) {
+      const answer = RecallCard.isRevealed(state.card)
+        ? { items: enabledItems(el.quizGradeButtons.children), cols: 4 }
+        : { items: [el.btnRecallHint, el.btnRecallReveal].filter((btn) => !btn.classList.contains('hidden')), cols: 2 };
+      return [{ items: [el.btnQuit], cols: 1 }, answer];
     }
     return [
       { items: [el.btnQuit], cols: 1 },
@@ -2068,10 +2348,15 @@ const ARROW_DELTAS = {
   ArrowRight: [0, 1],
 };
 
-// Keyboard shortcuts, mirrored by the on-screen key-badges: k/w/s/g switch
-// mode (kanji/word/sentence/reverse) and 1-9 pick a grade on the home screen,
+const MODE_KEYS = {
+  k: 'kanji', w: 'word', s: 'sentence', g: 'reverse', m: 'meaning', v: 'wordMeaning',
+};
+
+// Keyboard shortcuts, mirrored by the on-screen key-badges: MODE_KEYS switch
+// mode and 1-9 pick a grade on the home screen,
 // 1-4 pick a quiz option (matching the 2x2 grid order) and 0 quits, 1/2 retry
-// or return home on the summary screen. Arrow keys move focus between
+// or return home on the summary screen. On a recall card Enter/Space/→ reveal
+// the answer, h opens the hint, and 1-4 grade once it is revealed. Arrow keys move focus between
 // on-screen buttons on every screen.
 document.addEventListener('keydown', (e) => {
   if (isSettingsOpen()) {
@@ -2110,6 +2395,26 @@ document.addEventListener('keydown', (e) => {
     if (onButton) return;
     if (e.key === 'ArrowRight' || e.key === 'Enter' || e.key === ' ') { e.preventDefault(); stepLookup(1); }
     else if (e.key === 'ArrowLeft') { e.preventDefault(); stepLookup(-1); }
+    return;
+  }
+
+  if (state.screen === 'quiz' && state.isRecall) {
+    if (e.key === '0') { el.btnQuit.click(); return; }
+    // A held-down key repeats; only the first press may reveal or grade.
+    if (e.repeat && !ARROW_DELTAS[e.key]) { e.preventDefault(); return; }
+    const isGo = e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar';
+    if (!RecallCard.isRevealed(state.card)) {
+      // Number keys do nothing until the answer is out, so nothing is graded
+      // by accident. Enter/Space on a focused button of the card is that
+      // button's click (closing Settings leaves the focus outside the card).
+      if (isGo && el.screens.quiz.contains(document.activeElement) && document.activeElement.matches('button')) return;
+      if (isGo || e.key === 'ArrowRight') { e.preventDefault(); revealRecallCard(); return; }
+      if (e.key.toLowerCase() === 'h') { if (!el.btnRecallHint.classList.contains('hidden')) showRecallHint(); return; }
+    } else {
+      const btn = el.quizGradeButtons.children[Number(e.key) - 1];
+      if (btn) { btn.click(); return; }
+    }
+    if (ARROW_DELTAS[e.key]) { e.preventDefault(); navigate(...ARROW_DELTAS[e.key]); }
     return;
   }
 
@@ -2155,20 +2460,8 @@ document.addEventListener('keydown', (e) => {
 
   if (state.screen === 'home') {
     const key = e.key.toLowerCase();
-    if (key === 'k') {
-      document.querySelector('.mode-btn[data-mode="kanji"]').click();
-      return;
-    }
-    if (key === 'w') {
-      document.querySelector('.mode-btn[data-mode="word"]').click();
-      return;
-    }
-    if (key === 's') {
-      document.querySelector('.mode-btn[data-mode="sentence"]').click();
-      return;
-    }
-    if (key === 'g') {
-      document.querySelector('.mode-btn[data-mode="reverse"]').click();
+    if (MODE_KEYS[key]) {
+      document.querySelector(`.mode-btn[data-mode="${MODE_KEYS[key]}"]`).click();
       return;
     }
     if (key === 'r') {
@@ -2406,6 +2699,7 @@ async function openLookup(entries) {
   state.grade = null;
   state.isReview = false;
   state.isLearn = true;
+  state.isRecall = false;
   state.isLookup = true;
   state.pickPool = null;
   state.itemList = entries;
@@ -2452,7 +2746,7 @@ function escapeHtml(s) {
 // carries examples data, and the setting is on. Shared by renderExamples
 // and handleAnswer's auto-advance delay.
 function hasVisibleExamples(q, force = false) {
-  const examples = (state.mode === 'kanji' || state.mode === 'word' || state.mode === 'reverse') && Array.isArray(q.examples) ? q.examples : [];
+  const examples = baseMode(state.mode) !== 'sentence' && Array.isArray(q.examples) ? q.examples : [];
   return examples.length > 0 && (force || SettingsManager.get('showExamples'));
 }
 
@@ -2476,13 +2770,13 @@ function highlightTargetIn(text, target) {
 }
 
 function renderExamples(q, force = false) {
-  const examples = (state.mode === 'kanji' || state.mode === 'word' || state.mode === 'reverse') && Array.isArray(q.examples) ? q.examples : [];
+  const examples = baseMode(state.mode) !== 'sentence' && Array.isArray(q.examples) ? q.examples : [];
   if (!hasVisibleExamples(q, force)) {
     el.quizExamples.innerHTML = '';
     el.quizExamples.classList.add('hidden');
     return;
   }
-  if (state.mode === 'word') {
+  if (baseMode(state.mode) === 'word') {
     const rows = examples.map((ex) =>
       `<li><button type="button" class="ex-sentence" aria-label="例文を読み上げる Play example sentence">${highlightTargetIn(ex.sentence, q.text)}</button>` +
       `<span class="ex-gloss">${escapeHtml(ex.translation || '')}</span></li>`
@@ -2516,6 +2810,7 @@ function renderExamples(q, force = false) {
 // or manual-continue step to arm: picking a grade already is the "continue"
 // gesture the way tapping a physical flashcard's next button would be.
 function gradeCard(quality) {
+  if (state.isRecall) { gradeRecallCard(quality); return; }
   if (!state.isLearn) return;
   const q = state.questions[state.index];
 
@@ -2703,35 +2998,39 @@ function advanceQuestion() {
 // buildReverseQuestion), so it shows the kanji as the prompt and the reading
 // as the answer, the mirror of the forward rows.
 function summaryRowHTML(q) {
-  if (state.mode === 'reverse') {
+  const base = baseMode(state.mode);
+  if (base === 'reverse') {
     return `<span>${q.text}</span><span class="missed-item-meaning">${q.meaning}</span><span>${readingHTML(q.reading)}</span>`;
   }
-  const display = state.mode === 'sentence' ? highlightTarget(q.sentence, q.target)
-    : state.mode === 'word' && splitOkurigana(q.text).okurigana ? highlightTarget(q.text, q.text)
+  const display = base === 'sentence' ? highlightTarget(q.sentence, q.target)
+    : base === 'word' && splitOkurigana(q.text).okurigana ? highlightTarget(q.text, q.text)
     : q.text;
   // Word mode's correctReading is only the quizzed kanji-part core (see
   // wordCoreReading()) — the summary should still show the whole reading.
-  const reading = state.mode === 'word' ? wordDisplayReading(q) : displayReading(q, q.correctReading);
+  const reading = base === 'word' ? wordDisplayReading(q) : displayReading(q, q.correctReading);
   return `<span>${display}</span><span class="missed-item-meaning">${q.meaning}</span><span>${readingHTML(reading)}</span>`;
 }
 
 function showSummary() {
   showScreen('summary');
 
-  if (state.isLearn) {
-    el.summaryScore.innerHTML = `${state.score} / ${state.questions.length} おぼえていた<span>Recalled</span>`;
+  if (state.isLearn || state.isRecall) {
+    const asked = state.questions.filter((q) => !q.isRetry).length;
+    const label = state.isRecall ? '思い出せた<span>Recalled without help</span>' : 'おぼえていた<span>Recalled</span>';
+    el.summaryScore.innerHTML = `${state.score} / ${asked} ${label}`;
     el.summaryMissed.innerHTML = '';
-    if (state.learnAgainItems.length > 0) {
+    [['もう一度おぼえよう', state.learnAgainItems], ['ヒントで思い出せた', state.hintedItems]].forEach(([title, items]) => {
+      if (items.length === 0) return;
       const heading = document.createElement('h3');
-      heading.textContent = 'もう一度おぼえよう';
+      heading.textContent = title;
       el.summaryMissed.appendChild(heading);
-      state.learnAgainItems.forEach((q) => {
+      items.forEach((q) => {
         const row = document.createElement('div');
         row.className = 'missed-item';
         row.innerHTML = summaryRowHTML(q);
         el.summaryMissed.appendChild(row);
       });
-    }
+    });
     el.summaryCorrect.innerHTML = '';
     return;
   }

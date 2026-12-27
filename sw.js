@@ -16,6 +16,8 @@ const CORE_ASSETS = [
   'js/learning/recommendation/RecommendationEngine.js',
   'js/learning/review/ReviewSchedulerConfig.js',
   'js/learning/review/ReviewScheduler.js',
+  'js/learning/recall/RecallCard.js',
+  'js/learning/recall/RecallPrompt.js',
   'js/learning/strategies/WeightedScoreStrategy.js',
   'js/learning/strategies/SpacedRepetitionStrategy.js',
   'js/learning/QuestionSelectorConfig.js',
