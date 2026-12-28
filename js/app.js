@@ -1826,7 +1826,12 @@ async function renderKanjiComposition(char, myGen, force = false) {
   drawKanjiComposition(char, parseKanjiComposition(svgText), {});
   const partData = await partDataPromise;
   if (renderGen !== myGen || !enabled()) return;
-  drawKanjiComposition(char, parseKanjiComposition(svgText, partData.parts?.[char]), partData);
+  const split = partData.parts?.[char];
+  drawKanjiComposition(char, parseKanjiComposition(svgText, split), partData);
+  // The glyph's own load may have failed where this one succeeded: keep its
+  // colors in step with the line.
+  const svg = el.quizKanji.querySelector('svg');
+  if (svg && split) colorizeKanjiComponents(svg, split);
 }
 
 function drawKanjiComposition(char, parts, partData) {

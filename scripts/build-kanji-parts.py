@@ -50,6 +50,7 @@ EXCEPTIONS = {
     '青': {'月': ''}, '服': {'月': ''}, '勝': {'月': ''}, '朕': {'月': ''}, '騰': {'月': ''}, '朝': {'月': 'moon'}, '朗': {'月': 'moon'},
     '皇': {'王': 'king'}, '狂': {'王': 'king'}, '旺': {'王': 'king'}, '呈': {'王': 'king'}, '主': {'王': ''},
     '祭': {'月': 'flesh'}, '散': {'月': 'flesh'}, '然': {'月': 'flesh'}, '惰': {'月': 'flesh'}, '望': {'王': ''}, '聖': {'王': ''}, '徴': {'王': ''},
+    '弱': {'冫': 'dots'}, '弟': {'弔': ''}, '第': {'弔': ''}, '卸': {'正': ''},
 }
 BY_ORIGIN = {('月', '肉'): 'flesh', ('王', '玉'): 'jewel', ('日', '曰'): ''}
 
@@ -275,8 +276,11 @@ def parts_of(kanji):
     override = None
     if kanji in HAND:
         spec = re.findall(r'([^\s\d=]+)(?:=([^:]*)(:))?([\d,-]+)', HAND[kanji])
-        named = {n.get(KVG + 'element'): n for n in reversed(list(whole.iter()))}
-        parts, own = [[p, numbers(s), named.get(p)] for p, _, _, s in spec], [m if c else None for _, m, c, _ in spec]
+        # The group with the same name and strokes, else any with that name: 曹 has two 日.
+        groups = [(n.get(KVG + 'element'), [number[p] for p in n.iter() if p in number], n) for n in whole.iter()]
+        find = lambda part, strokes: next((n for name, own_strokes, n in sorted(groups, key=lambda g: g[1] != strokes)
+                                           if name == part), None)
+        parts, own = [[p, numbers(s), find(p, numbers(s))] for p, _, _, s in spec], [m if c else None for _, m, c, _ in spec]
         override = [[p, s] for p, s, _ in parts]
     elif len(parts) < 2 or loose:
         parts = [] if kanji in RADICALS else split(whole, number, deep=True)[0]
