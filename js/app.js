@@ -1239,7 +1239,9 @@ const loadReadingExamples = () => loadOptionalData('data/reading-examples.json')
 
 // Labels for a kanji's parts (built by scripts/build-kanji-parts.py):
 // { labels: {part: meaning}, exceptions: {kanji: {part: meaning}},
-//   sounds: {kanji: {part: [readings shared with the kanji]}} }.
+//   sounds: {kanji: {part: [readings shared with the kanji]}},
+//   parts: {kanji: [[part, [stroke numbers]], ...]} where KanjiVG's own top
+//   level is no use; see kanjiComponentParts() }.
 const loadKanjiParts = () => loadOptionalData('data/kanji-parts.json');
 
 // Look-alike kanji (data/similar-kanji.json, built by scripts/build-similar-kanji.py):
@@ -1265,6 +1267,7 @@ async function loadData(mode, grade) {
     entries = entries.filter((entry) => RecallPrompt.glosses(entry.meaning).length > 0);
   }
   const usesKanjiFile = ['kanji', 'reverse'].includes(baseMode(mode));
+  if (usesKanjiFile) loadKanjiParts(); // preload only: a round can start without it
   const [types, readingExamples] = await Promise.all([
     mode === 'kanji' ? loadReadingTypes() : {},
     usesKanjiFile ? loadReadingExamples() : {},
@@ -1593,6 +1596,10 @@ async function renderKanjiStrokeOrder(char, myGen) {
   colorizeKanjiComponents(svg);
   svg.kvgStrokeDots = addStrokeTraceDots(svg, svg.querySelectorAll('[id^="kvg:StrokePaths"] path'));
   animateStrokeOrder(svg);
+  // Normally already loaded, so this lands before the first paint.
+  loadKanjiParts().then((partData) => {
+    if (partData.parts?.[char]) colorizeKanjiComponents(svg, partData.parts[char]);
+  });
   // Click-to-replay — it remains independent from the explicit Continue
   // button, so restudying stroke order never skips the revealed answer.
   svg.addEventListener('click', () => animateStrokeOrder(svg));
@@ -1650,8 +1657,17 @@ function kanjiCompositionRoot(container) {
 // are unprintable, so they are replaced by their own child components. A
 // component split in two (kvg:part="1"/"2", as in 武's 弋) is one entry whose
 // nodes share a color.
-function kanjiComponentParts(root) {
+//
+// Many KanjiVG files leave top-level groups unnamed (営 is an unnamed ⺍+冖
+// group plus 呂) or strokes loose (右). For those, `split` is the kanji's entry
+// in kanji-parts.json's `parts`: [[label, [stroke numbers]], ...], and [] means
+// the kanji is shown whole.
+function kanjiComponentParts(root, split) {
   if (!root) return [];
+  if (split) {
+    const paths = root.querySelectorAll('path');
+    return split.map(([label, strokes]) => ({ label, nodes: strokes.map((n) => paths[n - 1]).filter(Boolean) }));
+  }
   const parts = [];
   let unusable = false;
   const add = (node) => {
@@ -1681,7 +1697,7 @@ function kanjiComponentParts(root) {
   return unusable ? [] : parts;
 }
 
-function parseKanjiComposition(svgText) {
+function parseKanjiComposition(svgText, split) {
   if (!svgText) return [];
   let doc;
   try {
@@ -1689,7 +1705,7 @@ function parseKanjiComposition(svgText) {
   } catch {
     return [];
   }
-  const parts = kanjiComponentParts(kanjiCompositionRoot(doc)).map((p) => p.label);
+  const parts = kanjiComponentParts(kanjiCompositionRoot(doc), split).map((p) => p.label);
   return parts.length >= 2 ? parts : [];
 }
 
@@ -1699,10 +1715,9 @@ function parseKanjiComposition(svgText) {
 // color means which component. Deliberately away from --correct/--incorrect
 // (red/green — a component isn't right or wrong) and --accent-ink (reserved
 // for "nothing to decompose" kanji, which keep the plain single-color
-// glyph). 4 colors comfortably covers real data: checked against every grade
-// 1-9 kanji, 2-part decompositions are 76% of the set, 3-part 3%, 4-part
-// 0.4% — the two rarer 5/6-part outliers just cycle the palette.
-const KANJI_PART_COLORS = ['var(--kanji-part-1)', 'var(--kanji-part-2)', 'var(--kanji-part-3)', 'var(--kanji-part-4)'];
+// glyph). 6 colors, because no grade 1-9 kanji has more parts than that (鬱),
+// so two parts never share a color.
+const KANJI_PART_COLORS = ['var(--kanji-part-1)', 'var(--kanji-part-2)', 'var(--kanji-part-3)', 'var(--kanji-part-4)', 'var(--kanji-part-5)', 'var(--kanji-part-6)'];
 
 // Tints each top-level component's strokes a distinct color, layered on top
 // of animateStrokeOrder's existing draw-in timing rather than replacing it —
@@ -1711,12 +1726,22 @@ const KANJI_PART_COLORS = ['var(--kanji-part-1)', 'var(--kanji-part-2)', 'var(--
 // kanji are left with the single accent-ink color already set by the
 // text-replace in renderKanjiStrokeOrder. Must run before addStrokeTraceDots
 // (below), which reads each path's resulting stroke color for its own dot.
-function colorizeKanjiComponents(svg) {
-  const parts = kanjiComponentParts(kanjiCompositionRoot(svg));
-  if (parts.length < 2) return;
-  parts.forEach((part, i) => {
-    const color = KANJI_PART_COLORS[i % KANJI_PART_COLORS.length];
-    part.nodes.forEach((g) => g.querySelectorAll('path').forEach((path) => { path.style.stroke = color; }));
+// Called again with `split` once kanji-parts.json is in, which recolors the
+// strokes and any dots from scratch.
+function colorizeKanjiComponents(svg, split) {
+  const root = kanjiCompositionRoot(svg);
+  const parts = kanjiComponentParts(root, split);
+  const colors = new Map();
+  if (parts.length >= 2) {
+    parts.forEach((part, i) => part.nodes.forEach((node) => {
+      const paths = node.tagName === 'path' ? [node] : node.querySelectorAll('path');
+      paths.forEach((path) => colors.set(path, KANJI_PART_COLORS[i % KANJI_PART_COLORS.length]));
+    }));
+  }
+  svg.querySelectorAll('[id^="kvg:StrokePaths"] path').forEach((path, i) => {
+    path.style.stroke = colors.get(path) || '';
+    const dot = svg.kvgStrokeDots?.[i];
+    if (dot) dot.style.fill = path.style.stroke || 'var(--accent-ink)';
   });
 }
 
@@ -1796,13 +1821,12 @@ async function renderKanjiComposition(char, myGen, force = false) {
   const partDataPromise = loadKanjiParts();
   const svgText = await fetchKanjivgSvg(char);
   if (renderGen !== myGen || !enabled()) return;
-  const parts = parseKanjiComposition(svgText);
-  if (parts.length === 0) return;
-  // The parts don't wait for their labels, which are optional and may be slow.
-  drawKanjiComposition(char, parts, {});
+  // KanjiVG's own parts don't wait for the labels and splits, which are
+  // optional and may be slow.
+  drawKanjiComposition(char, parseKanjiComposition(svgText), {});
   const partData = await partDataPromise;
   if (renderGen !== myGen || !enabled()) return;
-  drawKanjiComposition(char, parts, partData);
+  drawKanjiComposition(char, parseKanjiComposition(svgText, partData.parts?.[char]), partData);
 }
 
 function drawKanjiComposition(char, parts, partData) {
@@ -1822,7 +1846,7 @@ function drawKanjiComposition(char, parts, partData) {
   el.quizComposition.innerHTML = parts
     .map((part, i) => `<span class="composition-part" style="color:${KANJI_PART_COLORS[i % KANJI_PART_COLORS.length]}">${escapeHtml(part)}${labelHTML(part)}</span>`)
     .join('<span class="composition-sep">+</span>');
-  el.quizComposition.classList.remove('hidden');
+  el.quizComposition.classList.toggle('hidden', parts.length === 0);
 }
 
 // A weak spot gets a clue before answering: the learner's own memory hook, and
@@ -1956,7 +1980,7 @@ async function recallHintRows(q) {
 async function partsHint(q) {
   const [svgText, partData] = await Promise.all([fetchKanjivgSvg(q.text), loadKanjiParts()]);
   const accepted = new Set(q.glosses.map(RecallPrompt.normalizeGloss));
-  return parseKanjiComposition(svgText).map((part) => {
+  return parseKanjiComposition(svgText, partData.parts?.[q.text]).map((part) => {
     const label = partData.exceptions?.[q.text]?.[part] ?? partData.labels?.[part] ?? '';
     const shown = accepted.has(RecallPrompt.normalizeGloss(label)) ? '' : ` ${label}`;
     return escapeHtml(`${part}${shown}`);

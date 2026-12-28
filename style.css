@@ -31,6 +31,8 @@
   --kanji-part-2: #7d4fa8;
   --kanji-part-3: #16806f;
   --kanji-part-4: #b4650f;
+  --kanji-part-5: #b83a86;
+  --kanji-part-6: #6f6a00;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -50,6 +52,8 @@
     --kanji-part-2: #b992d9;
     --kanji-part-3: #4fc9b0;
     --kanji-part-4: #e0985a;
+    --kanji-part-5: #f08cc4;
+    --kanji-part-6: #d3c94e;
   }
 }
 
