@@ -9,6 +9,9 @@ merged that day, `.2` for the next, ...) instead of semantic versioning. Version
 are stamped automatically when a PR is merged to `main` (see
 `scripts/bump-version.py`); describe your change under `## [Unreleased]`.
 
+### Fixed
+- Removed 王さま and お祭り from word mode; they repeated 王様 and 祭り.
+
 The version shown in the app's Settings → About panel is read from the latest
 entry below (see `loadAppVersion()` in `js/app.js`), so this file is the single
 source of truth for the app version.
