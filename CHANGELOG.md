@@ -13,6 +13,12 @@ The version shown in the app's Settings → About panel is read from the latest
 entry below (see `loadAppVersion()` in `js/app.js`), so this file is the single
 source of truth for the app version.
 
+## [Unreleased]
+
+### Added
+- 1,714 more words in word mode, mostly in grades 1-6. Words without a natural
+  example sentence show none.
+
 ## [2026-12-27.3]
 
 ### Added

@@ -67,13 +67,14 @@ The main concept is "how kanji is read in particular words" and "how to associat
   by kanji and prints the few rare readings that have no word (those show no
   example); Learn mode still lists all of a kanji's `examples`. Word mode shows an example sentence that uses the
   word (れい文), backed by an `examples: [{sentence, translation}]` field per
-  word. Coverage is 100%: `augment-words.js` attaches a real example wherever
+  word. Most words have one: `augment-words.js` attaches a real example wherever
   a sentence's `target` matches (checked across every grade, then against
   the Tanaka Corpus as a fallback), and `generate-filler-sentences.js` fills
   every remaining word with a plain, mechanically templated sentence built
   from the word and its own gloss (original text, not sourced from any
   dictionary/corpus) — noticeably simpler than the matched examples, by
-  design, since it's guessing far less. On by default (one setting covers
+  design, since it's guessing far less. The words added in
+  December 2026 skip that last step, so about 470 of them show no example. On by default (one setting covers
   all three modes) — turn it off in Settings if you'd rather answer without
   it.
 - **Words with okurigana in word mode** — alongside compound words (熟語) like
