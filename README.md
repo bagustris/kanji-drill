@@ -634,6 +634,16 @@ that are taught kanji, and no label for obscure ones. KanjiVG tells apart parts
 that look the same (月 is "flesh" in 胸, "moon" in 明). A shared sound is a memory
 aid, not a claim about the kanji's origin.
 
+The parts themselves are KanjiVG's top-level groups when those are all named and
+cover every stroke. About 370 kanji fall short of that (営 is an unnamed ⺍+冖
+group plus 呂; 右 is 口 plus two loose strokes), so `parts` in the same file
+lists each part with its stroke numbers: taken from the groups nested inside
+where possible, otherwise from the `HAND` table in the script. Every stroke
+belongs to exactly one part, or the build stops, so each part gets its own color
+in the glyph and in the line below it. Pictographs and radicals that are one unit
+(山, 石, 言) show no parts. The splits in `HAND` describe the shape, not the
+origin.
+
 **Look-alike kanji.** After answering a bare question, the reveal lists up to
 two look-alikes (待 ↔ 持, 寺, 時) with a primary reading and gloss. They are
 ranked by shared components (Jaccard >= 0.5) (`data/similar-kanji.json`, built from the

@@ -179,6 +179,9 @@ The parts line (`renderKanjiComposition()`) labels each part from `data/kanji-pa
 the `showMeaning` setting; the sound clue (a part sharing the asked reading) is only added once
 `state.lastAnswer` is set or in Learn mode, because it gives the answer away. Labels are hand-written in
 `scripts/build-kanji-parts.py`; re-run it when the submodule's grade or stroke-order files change.
+Where KanjiVG's top level is unnamed or incomplete, the same file's `parts` gives the split by stroke number
+(`HAND` in the script, else nested groups). Always pass it to `kanjiComponentParts()`/`parseKanjiComposition()`,
+so the glyph's colors and the line below it agree.
 
 ### Stroke-order animation (kanji mode)
 
