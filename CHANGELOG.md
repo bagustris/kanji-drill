@@ -13,7 +13,7 @@ The version shown in the app's Settings → About panel is read from the latest
 entry below (see `loadAppVersion()` in `js/app.js`), so this file is the single
 source of truth for the app version.
 
-## [Unreleased]
+## [2026-12-29.3]
 
 ### Fixed
 - Kanji parts (なりたち): 329 kanji that showed no parts (営, 学, 強, 右) now
