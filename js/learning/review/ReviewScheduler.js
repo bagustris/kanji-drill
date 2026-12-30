@@ -15,10 +15,21 @@
 // that ease would otherwise carry.
 
 const ReviewScheduler = (() => {
+  // The next interval after a right answer. One given before the question was
+  // due (`stats.earlyDays`: days since the last answer) only proves it was
+  // remembered for that long, so repeats on one day leave the interval as it is.
+  function grow(stats, ease, cfg) {
+    const next = typeof stats.earlyDays === 'number'
+      ? Math.max(stats.interval, stats.earlyDays * ease)
+      : stats.interval * ease;
+    return Math.min(cfg.maxIntervalDays, next);
+  }
+
   // Days until this question should be shown again.
   //
-  // @param {Object} stats - the question's stats *before* this answer; only
-  //   `interval` is read (missing/legacy rows are treated as un-scheduled).
+  // @param {Object} stats - the question's stats *before* this answer:
+  //   `interval` (missing/legacy rows are treated as un-scheduled) and, only
+  //   when it is answered before its due date, `earlyDays` (see grow()).
   // @param {boolean} isCorrect
   // @param {number|null} latencyMs - how long the answer took, or null when
   //   it wasn't measured (treated as fluent — never punish missing data).
@@ -38,7 +49,7 @@ const ReviewScheduler = (() => {
     const hesitant = typeof latencyMs === 'number' && latencyMs > cfg.slowAnswerMs;
     const ease = hesitant ? cfg.hesitantEaseFactor : cfg.easeFactor;
 
-    return Math.min(cfg.maxIntervalDays, previous * ease);
+    return grow(stats, ease, cfg);
   }
 
   // Same ladder as nextIntervalDays, but driven by a self-reported quality
@@ -48,7 +59,7 @@ const ReviewScheduler = (() => {
   // recall) aren't interchangeable, and this keeps the quiz path's tested
   // behavior untouched.
   //
-  // @param {Object} stats - only `interval` is read, as above.
+  // @param {Object} stats - `interval` and `earlyDays`, as above.
   // @param {'again'|'hard'|'good'|'easy'|'hinted'} quality - 'hinted' is a
   //   recall card answered with the help of a hint.
   // @param {Object} [config=ReviewSchedulerConfig]
@@ -71,7 +82,7 @@ const ReviewScheduler = (() => {
       : quality === 'easy' ? cfg.easeFactor * cfg.easyBonus
       : cfg.easeFactor;
 
-    return Math.min(cfg.maxIntervalDays, previous * ease);
+    return grow(stats, ease, cfg);
   }
 
   return { nextIntervalDays, nextIntervalDaysForGrade };

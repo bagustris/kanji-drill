@@ -367,6 +367,11 @@ html, body {
 
 .settings-install-btn.hidden { display: none; }
 
+.settings-buttons {
+  display: flex;
+  gap: 0.5rem;
+}
+
 .settings-install-hint {
   margin: 0;
   font-size: 0.75rem;

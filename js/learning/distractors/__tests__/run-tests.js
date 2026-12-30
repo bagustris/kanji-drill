@@ -205,6 +205,26 @@ test('DistractorGenerator.generate: otherReadings of the target are never offere
   assert.equal(after.length, base.length);
 });
 
+// 温 is listed with あたた.かい only, but あたた.める (from 暖) is just as right.
+test('DistractorGenerator.generate: readings the grade file leaves out are never offered (data/other-readings.json)', () => {
+  const repo = path.join(__dirname, '..', '..', '..', '..');
+  const read = (file) => JSON.parse(fs.readFileSync(path.join(repo, file), 'utf8'));
+  const itemList = [1, 2, 3, 4, 5, 6].flatMap((g) => read(`vendor/kanji-data/kanji/kyoiku-grade${g}.json`));
+  const otherReadings = read('data/other-readings.json');
+  const plain = (reading) => reading.replace('.', '');
+  let offeredBefore = 0;
+  ['温', '変', '治', '返'].forEach((kanji) => {
+    const target = itemList.find((e) => e.kanji === kanji);
+    const question = { text: kanji, reading: target.readings.find((r) => r.includes('.')), meaning: target.meaning, otherReadings: target.readings };
+    const right = (options) => options.filter((r) => otherReadings[kanji].includes(plain(r))).length;
+    offeredBefore += right(DistractorGenerator.generate(question, itemList));
+    const options = DistractorGenerator.generate({ ...question, otherReadings: [...target.readings, ...otherReadings[kanji]] }, itemList);
+    assert.equal(options.length, 3);
+    assert.equal(right(options), 0, `${kanji}: ${options}`);
+  });
+  assert.ok(offeredBefore > 0, 'without the file such a reading is offered');
+});
+
 test('DistractorGenerator.generate: readingType restricts distractors to that type', () => {
   const itemList = buildItemList().map((e) => ({ ...e, readingTypes: { [e.readings[0]]: e.kanji === '一' || e.kanji === '右' ? 'o' : 'k' } }));
   const question = { ...questionFor(itemList, '雨'), readingType: 'kun' };

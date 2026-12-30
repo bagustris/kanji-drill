@@ -13,6 +13,49 @@ The version shown in the app's Settings → About panel is read from the latest
 entry below (see `loadAppVersion()` in `js/app.js`), so this file is the single
 source of truth for the app version.
 
+## [Unreleased]
+
+### Added
+- Reviews due today: the ふくしゅう button counts them (きょう 12問) and the
+  suggestion on the home screen puts them before a new grade.
+- Backup (Settings → バックアップ): 保存 saves progress, settings and おぼえ方 to a
+  file, 読み込む restores them, also on another device.
+- The phone's Back button closes Settings or goes back to the home screen instead
+  of leaving the app.
+
+### Changed
+- Reviews are due by calendar day, not 24 hours after the last answer.
+- Answering a question again before it is due no longer pushes its next review
+  weeks away.
+- ふくしゅう only asks questions you have already answered, never new ones.
+- Progress by grade counts different kanji, not answers, so percentages (and some
+  マスター marks) drop. Nothing you learned is lost.
+- Kanji mode no longer asks or offers readings outside the 常用漢字表 that no
+  school book teaches (号 さけぶ, 県 かける, 銀 しろがね). Learn mode and search
+  still show them.
+- English search puts whole meanings first: "ear" opens 耳, not 学 (learning).
+- Opening Settings on an answered question stops it from moving on by itself.
+
+### Fixed
+- Right readings that a grade's list leaves out (温 あたためる, 変 かえる) are no
+  longer offered as wrong choices, nor equally right kanji in reverse mode
+  (はやい "fast": 速 and 早).
+- Grade 1-2 kanji never show on'yomi in katakana: search results didn't follow
+  this, nor quiz choices when the list of reading types failed to load.
+- A pass with a hint before the due day no longer puts the review off.
+- にがて no longer crashes when no weak spot is left or the word was removed from
+  the app. Removed words no longer count as weak, due or practised.
+- Starting a review with a lot of saved progress, or a 全部 round, no longer
+  freezes the page.
+- Learn mode: a double tap or a held key grades only one card, and the arrow keys
+  work.
+- Starting a second round while the first is still loading no longer mixes them.
+- Stroke-order drawings already seen stay available offline after an update.
+- 学校 is no longer in both grade 1 and 2 words, 卓 shows 食卓 instead of a wrong
+  reading of 卓見, and the broken sentence for 分かつ is gone.
+- Crude example words (such as 売春 on the grade 2 kanji 春) are replaced: 春分の日,
+  青春.
+
 ## [2026-12-29.3]
 
 ### Fixed
