@@ -6,7 +6,7 @@
 //          questions: { [questionId]: {seen, correct, wrong, lastSeen, lastCorrect,
 //                                      confusions, interval, dueAt, latencies,
 //                                      firstDay, weak, cleared, missDay, goodDays,
-//                                      recall: {seen, recalled, hinted}} },
+//                                      recall: {seen, recalled, hinted}, gone} },
 //          hooks: { [kanji or word]: learner's own memory story },
 //          history: [isCorrect, ...] } (most recent last, capped length)
 
@@ -83,11 +83,11 @@ const ProgressManager = (() => {
     }
   }
 
-  let cachedRaw = null;
-  let cachedSnapshot = null;
+  let snapshot = null;
+  let seenByGrade = null;
 
-  // Read-only view of stored progress, memoized against the raw string it was
-  // parsed from.
+  // Read-only view of stored progress, parsed once and kept until something is
+  // written.
   //
   // Why this exists: every getter below used to re-parse the entire blob, and
   // QuestionSelector asks for stats once per candidate per question. That's
@@ -95,24 +95,25 @@ const ProgressManager = (() => {
   // candidates × 10 questions against a ~250KB blob) took ~34 seconds — the
   // parsing, not the scoring, was the whole cost.
   //
-  // Invalidation is by string comparison rather than a manual dirty flag, so a
-  // write from this tab *or another one* is picked up automatically; getItem
-  // is cheap next to JSON.parse.
+  // Comparing the raw string on every call isn't cheap either once it reaches
+  // a megabyte, so storage isn't touched at all: every write in this file calls
+  // forgetSnapshot(), and so does a write from another tab (`storage` event).
   //
   // The returned object is SHARED and must never be mutated. Every getter
   // below hands back a copy (`{...stat}`, `.slice()`, or a derived number).
   function readSnapshot() {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw === null) return emptyProgress();
-      if (raw !== cachedRaw) {
-        cachedSnapshot = normalize(JSON.parse(raw));
-        cachedRaw = raw;
-      }
-      return cachedSnapshot;
-    } catch {
-      return emptyProgress();
-    }
+    if (!snapshot) snapshot = load();
+    return snapshot;
+  }
+
+  function forgetSnapshot() {
+    snapshot = null;
+    seenByGrade = null;
+  }
+
+  // Not there in the Node tests, which load this file on its own.
+  if (typeof addEventListener === 'function') {
+    addEventListener('storage', (e) => { if (e.key === null || e.key === STORAGE_KEY) forgetSnapshot(); });
   }
 
   function save(progress) {
@@ -122,6 +123,7 @@ const ProgressManager = (() => {
     } catch {
       // localStorage unavailable (private mode, quota, etc.) — fail silently
     }
+    forgetSnapshot();
   }
 
   // Shared by recordAnswer and recordLearnAnswer: bumps the seen/correct/wrong
@@ -194,15 +196,35 @@ const ProgressManager = (() => {
     qStat.weak = weak || (!qStat.cleared && meetsLeechRule(qStat));
   }
 
-  // Stamps the scheduler's chosen interval and the due date it implies.
+  // Reviews are due by calendar day (local time), not to the minute: a word
+  // learned at 20:00 with a 1-day interval is due the whole next day. Progress
+  // saved before scheduling existed has no dueAt and is due now.
+  function isDue(stats, endOfToday = new Date().setHours(24, 0, 0, 0)) {
+    return stats.seen > 0 && (stats.dueAt || 0) < endOfToday;
+  }
+
+  // What ReviewScheduler needs, read before the answer is counted: the interval
+  // going into it and, when the question wasn't due yet, how long ago it was
+  // last answered.
+  function scheduleBefore(qStat) {
+    const interval = typeof qStat.interval === 'number' ? qStat.interval : 0;
+    if (interval <= 0 || isDue(qStat)) return { interval };
+    return { interval, earlyDays: Math.max(0, (Date.now() - qStat.lastSeen) / MS_PER_DAY) };
+  }
+
+  // Stamps the scheduler's chosen interval and the due date it implies. An early
+  // answer that earned no longer interval (a repeat, or a pass with a hint)
+  // doesn't put the review off either.
   // Guarded because the standalone test harnesses load progress.js without
   // the learning modules; without a scheduler the app still works, it just
   // stops spacing reviews (every answered question stays due immediately,
   // which is the pre-scheduling behavior).
-  function applyInterval(qStat, intervalDays) {
+  function applyInterval(qStat, before, intervalDays) {
     if (typeof ReviewScheduler === 'undefined') return;
+    const dueAt = qStat.lastSeen + intervalDays * MS_PER_DAY;
+    const keep = before.earlyDays !== undefined && intervalDays <= before.interval;
+    qStat.dueAt = keep ? Math.min(qStat.dueAt, dueAt) : dueAt;
     qStat.interval = intervalDays;
-    qStat.dueAt = qStat.lastSeen + intervalDays * MS_PER_DAY;
   }
 
   function bumpGradeAndHistory(progress, mode, grade, isCorrect) {
@@ -243,10 +265,7 @@ const ProgressManager = (() => {
     const qId = questionId(mode, grade, text);
     const qStat = progress.questions[qId] || { seen: 0, correct: 0, wrong: 0, lastSeen: null, lastCorrect: null, confusions: {} };
 
-    // Read before the counters below are mutated: the scheduler needs the
-    // interval as it stood *going into* this answer.
-    const previousInterval = typeof qStat.interval === 'number' ? qStat.interval : 0;
-
+    const before = scheduleBefore(qStat);
     bumpCounters(qStat, isCorrect, selectedReading);
 
     const validLatency = typeof latencyMs === 'number' && latencyMs > 0 && latencyMs <= MAX_LATENCY_MS
@@ -259,7 +278,7 @@ const ProgressManager = (() => {
     }
 
     if (typeof ReviewScheduler !== 'undefined') {
-      applyInterval(qStat, ReviewScheduler.nextIntervalDays({ interval: previousInterval }, isCorrect, validLatency));
+      applyInterval(qStat, before, ReviewScheduler.nextIntervalDays(before, isCorrect, validLatency));
     }
 
     progress.questions[qId] = qStat;
@@ -288,14 +307,14 @@ const ProgressManager = (() => {
     const qId = questionId(mode, grade, text);
     const qStat = progress.questions[qId] || { seen: 0, correct: 0, wrong: 0, lastSeen: null, lastCorrect: null, confusions: {} };
 
-    const previousInterval = typeof qStat.interval === 'number' ? qStat.interval : 0;
+    const before = scheduleBefore(qStat);
     const isCorrect = quality !== 'again';
     const passedWithHint = isCorrect && hinted;
 
     bumpCounters(qStat, isCorrect, null, passedWithHint);
 
     if (typeof ReviewScheduler !== 'undefined') {
-      applyInterval(qStat, ReviewScheduler.nextIntervalDaysForGrade({ interval: previousInterval }, passedWithHint ? 'hinted' : quality));
+      applyInterval(qStat, before, ReviewScheduler.nextIntervalDaysForGrade(before, passedWithHint ? 'hinted' : quality));
     }
 
     if (recall) {
@@ -345,6 +364,25 @@ const ProgressManager = (() => {
     } catch {
       // localStorage unavailable — nothing to clear
     }
+    forgetSnapshot();
+  }
+
+  // Words and sentences are sometimes removed from the data. Their history is
+  // kept but marked `gone`, so they stop counting as a weak spot, as due or as
+  // progress: no round can ask them. `texts` is everything the grade has now.
+  function markRemoved(mode, grade, texts) {
+    const prefix = `${gradeKey(mode, grade)}:`;
+    const inData = new Set(texts);
+    const changed = Object.keys(readSnapshot().questions).filter((id) => id.startsWith(prefix)
+      && inData.has(id.slice(prefix.length)) === Boolean(readSnapshot().questions[id].gone));
+    if (changed.length === 0) return;
+    const progress = load();
+    changed.forEach((id) => {
+      const qStat = progress.questions[id];
+      if (qStat.gone) delete qStat.gone;
+      else qStat.gone = true;
+    });
+    save(progress);
   }
 
   // 'new' -> never seen, 'learning' -> shaky, 'familiar' -> decent, 'mastered' -> solid
@@ -438,7 +476,8 @@ const ProgressManager = (() => {
   // extra scaffolding (e.g. always show its meaning) the way a teacher spends
   // more time on a stubborn kanji.
   function isLeech(id) {
-    return isWeakStat(getQuestionStats(id));
+    const stats = getQuestionStats(id);
+    return !stats.gone && isWeakStat(stats);
   }
 
   // The kanji (or words) this mode met for the first time today, in any grade.
@@ -472,6 +511,15 @@ const ProgressManager = (() => {
     const idPrefix = new RegExp(`^${MODE_PREFIX[mode] || 'grade'}\\d+:`);
     return Object.keys(progress.questions)
       .filter((id) => idPrefix.test(id) && isLeech(id))
+      .length;
+  }
+
+  // How many of this mode's questions are due today, in any grade.
+  function getDueCount(mode) {
+    const endOfToday = new Date().setHours(24, 0, 0, 0);
+    const idPrefix = new RegExp(`^${MODE_PREFIX[mode] || 'grade'}\\d+:`);
+    return Object.entries(readSnapshot().questions)
+      .filter(([id, stats]) => idPrefix.test(id) && !stats.gone && isDue(stats, endOfToday))
       .length;
   }
 
@@ -539,13 +587,26 @@ const ProgressManager = (() => {
     return totalQuestionsByGradeKey[gradeKey(mode, grade)] ?? null;
   }
 
+  // How many different questions of a grade have been answered at least once.
+  // All grades are counted in one go, once per snapshot.
+  function getSeenTotal(mode, grade) {
+    if (!seenByGrade) {
+      seenByGrade = {};
+      Object.entries(readSnapshot().questions).forEach(([id, stats]) => {
+        if (!(stats.seen > 0) || stats.gone) return;
+        const gKey = id.slice(0, id.indexOf(':'));
+        seenByGrade[gKey] = (seenByGrade[gKey] || 0) + 1;
+      });
+    }
+    return seenByGrade[gradeKey(mode, grade)] || 0;
+  }
+
   // Percentage of a grade's question pool answered at least once so far, or
   // null when the total is unknown (caller should hide the percentage then).
   function getGradeProgressPercent(mode, grade) {
     const total = getTotalQuestions(mode, grade);
     if (!total) return null;
-    const { practised } = getGradeStats(mode, grade);
-    return Math.min(100, Math.round((practised / total) * 100));
+    return Math.min(100, Math.round((getSeenTotal(mode, grade) / total) * 100));
   }
 
   // Grade-level status, analogous to mastery() above but computed from the
@@ -568,13 +629,55 @@ const ProgressManager = (() => {
     return progress.history.slice(-limit);
   }
 
+  // Whether a backup's record can be loaded safely (js/backup.js). Fields that
+  // may be missing are the ones every reader above already defaults.
+  const isCount = (value) => Number.isFinite(value) && value >= 0;
+  const optional = (test) => (value) => value === undefined || value === null || test(value);
+  const isBoolean = (value) => typeof value === 'boolean';
+  const isString = (value) => typeof value === 'string';
+  const listOf = (test) => (value) => Array.isArray(value) && value.every(test);
+  const mapOf = (test) => (value) => Backup.isRecord(value) && Object.values(value).every(test);
+  const shapeOf = (shape) => (value) => Backup.isRecord(value)
+    && Object.entries(shape).every(([field, test]) => test(value[field]));
+
+  const isValidRecord = shapeOf({
+    version: optional((version) => version === VERSION),
+    grades: optional(mapOf(shapeOf({
+      answered: isCount, correct: isCount, recallAnswered: optional(isCount), recallCorrect: optional(isCount),
+    }))),
+    questions: mapOf(shapeOf({
+      seen: isCount, correct: isCount, wrong: isCount,
+      lastSeen: optional(isCount), lastCorrect: optional(isBoolean),
+      interval: optional(isCount), dueAt: optional(isCount),
+      latencies: optional(listOf(isCount)), confusions: optional(mapOf(isCount)), recall: optional(mapOf(isCount)),
+      weak: optional(isBoolean), cleared: optional(isBoolean), gone: optional(isBoolean),
+      firstDay: optional(isString), missDay: optional(isString), goodDays: optional(listOf(isString)),
+    })),
+    hooks: optional(mapOf(isString)),
+    history: optional(listOf(isBoolean)),
+  });
+
+  const backup = {
+    key: STORAGE_KEY,
+    read: load,
+    isValid: isValidRecord,
+    count: (record) => Object.values(record.questions).filter((stats) => stats.seen > 0).length,
+    write(record) {
+      const undo = Backup.replaceRecord(STORAGE_KEY, record);
+      forgetSnapshot();
+      return () => { undo(); forgetSnapshot(); };
+    },
+  };
+
   return {
     load,
     save,
+    backup,
     recordAnswer,
     recordLearnAnswer,
     reset,
     resetAll,
+    markRemoved,
     mastery,
     getQuestionId,
     getQuestionStats,
@@ -592,6 +695,8 @@ const ProgressManager = (() => {
     getHook,
     setHook,
     getLeechCount,
+    isDue: (stats) => isDue(stats),
+    getDueCount,
     getGradeStats,
     getGradeStatus,
     getOverallStats,

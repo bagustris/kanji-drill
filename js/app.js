@@ -21,15 +21,18 @@ const state = {
   // progress recorded) opened from the home screen's search box.
   isLookup: false,
   itemList: [],
-  // Non-null only for a weak-spot (にがて) round: a filter applied to
-  // itemList to get the subset pickQuestions() draws from (leeches only).
-  // itemList itself stays the full cumulative pool so buildQuestion()'s
-  // distractor generation still has enough candidates — see startRound() and
-  // leechPickPool(). Stored as a function rather than a pre-computed array
-  // and re-applied on every startRound() call (including Retry) so a leech
-  // cleared — or newly created — mid-round is reflected the next round,
-  // instead of freezing the ふくしゅう pool from whenever the session started.
+  // Non-null only for a review round: a filter applied to itemList to get the
+  // subset pickQuestions() draws from (questions already seen, or only the
+  // weak spots). itemList itself stays the full cumulative pool so
+  // buildQuestion()'s distractor generation still has enough candidates — see
+  // startRound(), seenPickPool() and leechPickPool(). Stored as a function
+  // rather than a pre-computed array and re-applied on every startRound() call
+  // (including Retry) so a leech cleared — or newly created — mid-round is
+  // reflected the next round, instead of freezing the ふくしゅう pool from
+  // whenever the session started.
   pickPool: null,
+  // This round's questions. One that hasn't been shown yet is only
+  // { entry: item }: see renderQuestion().
   questions: [],
   index: 0,
   score: 0,
@@ -127,6 +130,10 @@ const el = {
   updateButton: document.getElementById('btn-update'),
   updateHint: document.getElementById('settings-update-hint'),
   aboutVersion: document.getElementById('about-version'),
+  btnBackupSave: document.getElementById('btn-backup-save'),
+  btnBackupRestore: document.getElementById('btn-backup-restore'),
+  backupFile: document.getElementById('backup-file'),
+  backupHint: document.getElementById('settings-backup-hint'),
 };
 
 // Core screen navigation is wired up first, before dashboard rendering or
@@ -250,6 +257,12 @@ function registerTotalQuestionCounts() {
   });
 }
 
+// An app left open shows the reviews of the day it was opened on: count them
+// again when the learner comes back to it.
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && state.screen === 'home') renderDashboard();
+});
+
 // The mode toggle only flips which mode the grade buttons will launch (see
 // its click handler below) — state.mode itself isn't set until a grade is
 // actually started, so the dashboard reads the active toggle directly to
@@ -294,7 +307,7 @@ function renderRecommendation(mode, leechCount) {
       const stats = ProgressManager.getGradeStats(mode, grade);
       return { grade, name: gradeDisplayName(grade), answered: stats.practised, accuracy: stats.practisedAccuracy };
     });
-  const rec = RecommendationEngine.recommend({ grades, leechCount });
+  const rec = RecommendationEngine.recommend({ grades, leechCount, dueCount: ProgressManager.getDueCount(mode) });
   el.recommendationText.innerHTML = `${rec.text}<span>${rec.sub}</span>`;
   el.recommendationBanner.dataset.type = rec.type;
   el.recommendationBanner.dataset.grade = rec.grade ?? '';
@@ -376,15 +389,49 @@ function isSettingsOpen() {
 }
 
 function openSettings() {
+  holdRevealedAnswer();
   el.settingsOverlay.classList.remove('hidden');
   renderInstallRow();
   el.btnSettingsClose.focus();
+  syncHistory();
 }
 
 function closeSettings() {
   el.settingsOverlay.classList.add('hidden');
   el.btnSettings.focus();
+  syncHistory();
 }
+
+// The phone's Back button: each open layer (a round or its summary, and
+// Settings) has one history entry, so Back closes the top layer instead of
+// leaving the app. Closing a layer on screen drops its entry again.
+let goingBack = false; // history.state is out of date until the next popstate
+
+function openLayers() {
+  return (state.screen === 'home' ? 0 : 1) + (isSettingsOpen() ? 1 : 0);
+}
+
+function syncHistory() {
+  if (goingBack) return;
+  const entries = history.state?.layers || 0;
+  const open = openLayers();
+  for (let layers = entries + 1; layers <= open; layers++) history.pushState({ layers }, '');
+  if (open < entries) {
+    goingBack = true;
+    history.go(open - entries);
+  }
+}
+
+window.addEventListener('popstate', () => {
+  const pressed = !goingBack;
+  goingBack = false;
+  const entries = history.state?.layers || 0;
+  if (pressed && isSettingsOpen() && openLayers() > entries) closeSettings();
+  if (pressed && state.screen !== 'home' && openLayers() > entries) showScreen('home');
+  syncHistory();
+});
+// A page reloaded in the middle of a round starts at home, on that round's entry.
+window.addEventListener('load', syncHistory);
 
 // PWA install: Chrome/Edge/Android fire `beforeinstallprompt`, which we
 // stash until the user taps the Settings button. Browsers with no such
@@ -544,6 +591,46 @@ function initSettingsPanel() {
 
   renderInstallRow();
   initUpdateButton();
+  initBackup();
+}
+
+// Saves all progress and settings to a file, and reads them back (js/backup.js).
+function initBackup() {
+  const stores = [ProgressManager.backup, SettingsManager.backup];
+  const say = (text) => { el.backupHint.textContent = text; el.backupHint.classList.remove('hidden'); };
+
+  el.btnBackupSave.addEventListener('click', () => {
+    const url = URL.createObjectURL(new Blob([Backup.create(stores)], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = Backup.fileName();
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  });
+
+  el.btnBackupRestore.addEventListener('click', () => {
+    el.backupHint.classList.add('hidden'); // what it says is about the last file
+    el.backupFile.value = ''; // so choosing the same file again counts as a change
+    el.backupFile.click();
+  });
+
+  el.backupFile.addEventListener('change', async () => {
+    const [file] = el.backupFile.files;
+    if (!file) return;
+    let data;
+    try {
+      data = Backup.parse(await file.text(), stores);
+    } catch (err) {
+      say(err.message);
+      return;
+    }
+    const { key, read, count } = ProgressManager.backup;
+    const [held, current] = [count(data[key]), count(read())];
+    if (!confirm(`このファイルの記録は${held}問です。いまの記録${current}問と設定を置きかえますか？\n`
+      + `This file holds ${held} items. Replace the ${current} on this device, and the settings?`)) return;
+    if (Backup.restore(data, stores)) location.reload();
+    else say('空き容量が足りません。記録は元のままです — Not enough storage. Nothing was changed');
+  });
 }
 
 // Manual "check for updates". The service worker serves the cache first and
@@ -659,6 +746,7 @@ function showScreen(name) {
   Object.entries(el.screens).forEach(([key, section]) => {
     section.classList.toggle('hidden', key !== name);
   });
+  syncHistory();
 }
 
 function shuffle(array) {
@@ -795,7 +883,7 @@ function allReadingsHTML(q) {
 // Adaptive replacement for the old random weightedSample(): builds a pool of
 // {id, entry} candidates (id = ProgressManager's stable question ID) and
 // repeatedly asks QuestionSelector for the next best question, removing each
-// pick from the remaining pool so a single round never repeats a question
+// pick from the ranked pool so a single round never repeats a question
 // (QuestionSelector's own recent-history queue additionally keeps picks
 // diverse across rounds/retries within the same page session).
 // `entry.sourceGrade` rather than a single round-wide grade: in cumulative
@@ -803,8 +891,8 @@ function allReadingsHTML(q) {
 // under the grade it actually belongs to (grade2:山 whether it was drilled
 // from the grade-2 button or a review round). Keying it any other way would
 // fork one kanji's history into two records.
-// Due reviews come first (most overdue first), then unseen questions, then the
-// rest. QuestionSelector ranks within the last two groups.
+// Reviews due today come first (most overdue first), then unseen questions, then
+// the rest. QuestionSelector ranks within the last two groups.
 // A new kanji waits for another day if a look-alike of it is also new (in this
 // round, or first seen today): meeting both at once invites mixing them up. It
 // is still used when nothing else can fill the round.
@@ -815,27 +903,27 @@ function areLookAlikes(a, b) {
 
 function pickQuestions(itemList, mode, count) {
   const candidates = itemList.map((entry) => ({ id: ProgressManager.getQuestionId(mode, entry.sourceGrade, itemText(entry)), entry }));
-  const now = Date.now();
   const due = candidates
     .map((c) => ({ c, stats: ProgressManager.getQuestionStats(c.id) }))
-    .filter(({ stats }) => stats.seen > 0 && (stats.dueAt || 0) <= now)
+    .filter(({ stats }) => ProgressManager.isDue(stats))
     .sort((a, b) => (a.stats.dueAt || 0) - (b.stats.dueAt || 0))
     .slice(0, count)
     .map(({ c }) => c);
-  const rest = candidates.filter((c) => !due.includes(c));
 
   const picked = [...due];
+  const dueSet = new Set(due);
+  const rest = candidates.filter((c) => !dueSet.has(c));
   const apart = ['kanji', 'reverse'].includes(baseMode(mode));
   const fresh = rest.filter((c) => !ProgressManager.isSeen(c.id));
   const newKanji = [];
   const metToday = apart ? ProgressManager.getFirstSeenToday(mode) : [];
   const waiting = fresh.filter((c) => metToday.some((kanji) => areLookAlikes(kanji, itemText(c.entry))));
-  const fill = (pool, isNew) => {
+  const fill = (candidatesLeft, isNew) => {
+    const pool = picked.length < count ? QuestionSelector.rank(candidatesLeft) : [];
     while (picked.length < count && pool.length > 0) {
-      const choice = QuestionSelector.select(pool);
-      if (!choice) break;
+      const choice = QuestionSelector.pick(pool);
       picked.push(choice);
-      pool.splice(pool.findIndex((c) => c.id === choice.id), 1);
+      pool.splice(pool.indexOf(choice), 1);
       if (!isNew || !apart) continue;
       newKanji.push(itemText(choice.entry));
       for (let i = pool.length - 1; i >= 0; i--) {
@@ -894,10 +982,42 @@ function quizExamples(target, reading) {
 // pages (木 もく in 木よう日, 土 ど, 先 さき), which is what the "learned"
 // pool in buildKanjiQuestion() models. Must match an entry in the kanji's
 // readings exactly.
+// 等 is など in the data, which is written in kana (see UNASKED_READINGS).
 const PRIMARY_READING_OVERRIDE = {
   生: 'せい', 学: 'がく',
   木: 'き', 日: 'ひ', 金: 'かね', 出: 'で.る', 入: 'はい.る', 先: 'せん',
+  等: 'とう',
 };
+
+// Readings in the grade files that the 常用漢字表 doesn't have and no school
+// book teaches (号 さけ.ぶ, 銀 しろがね), or that a kanji only takes inside a
+// compound (車 ぐるま). Learn mode and search show them; kanji mode never asks
+// one or offers it as a choice. Left out on purpose, because pupils do meet them:
+// plain forms of a listed reading (好 す.き, 異 こと.なる) and the readings of
+// prefecture names (媛 ひめ, 岐 ギ, 滋 シ, 阪 さか). Written as in the data.
+const UNASKED_READINGS = {
+  車: ['ぐるま'], 刀: ['がたな'],
+  医: ['い.する', 'い.やす'], 階: ['きざはし'], 館: ['たて'], 局: ['つぼね'], 銀: ['しろがね'],
+  具: ['そな.える', 'つぶさ.に'], 県: ['か.ける'], 庫: ['くら'], 号: ['さけ.ぶ', 'よびな'],
+  皿: ['ベイ'], 詩: ['うた'], 対: ['そろ.い', 'あいて'], 丁: ['ひのと'], 帳: ['とばり'],
+  鉄: ['くろがね'], 等: ['など'], 箱: ['ソウ'], 勉: ['つと.める'], 予: ['あらかじ.め'],
+  陽: ['ひ'], 両: ['ふたつ', 'てる'],
+  茨: ['かや', 'くさぶき', 'ジ', 'シ'], 岡: ['コウ'], 潟: ['セキ'], 観: ['み.る'], 希: ['まれ'],
+  給: ['たま.う'], 漁: ['あさ.る'], 熊: ['ユウ'], 埼: ['キ', 'さき'], 崎: ['キ'], 児: ['こ'],
+  鹿: ['ロク'], 然: ['しか.し'], 束: ['つか'], 側: ['かわ'], 沖: ['わく'], 奈: ['からなし', 'ダイ'],
+  梨: ['リ'], 兵: ['つわもの'], 未: ['いま.だ'], 労: ['ねぎら.う'],
+  眼: ['め'], 護: ['まも.る'], 術: ['すべ'], 証: ['あかし'], 性: ['さが'], 素: ['もと'],
+  則: ['のっと.る'], 貯: ['た.める'], 停: ['と.める', 'と.まる'], 判: ['わか.る'], 非: ['あら.ず'],
+  仏: ['フツ'], 留: ['とど.まる'],
+  拡: ['ひろ.がる', 'ひろ.げる'], 株: ['シュ'], 警: ['いまし.める'], 視: ['み.る'], 詞: ['ことば'],
+  樹: ['き'], 宣: ['のたま.う'], 腸: ['はらわた'], 否: ['いや'],
+  誰: ['スイ'], 頃: ['ケイ'],
+};
+
+function askedReadings(entry) {
+  const unasked = UNASKED_READINGS[entry.kanji];
+  return unasked ? entry.readings.filter((r) => !unasked.includes(r)) : entry.readings;
+}
 
 function primaryReading(target) {
   const override = PRIMARY_READING_OVERRIDE[target.kanji];
@@ -948,10 +1068,13 @@ function readingTypeOf(entry, reading) {
 // On'yomi are shown in katakana in a bare 音 question, as in a drill book.
 // Display only: the stored/compared answer strings stay hiragana.
 // Grade 1–2 pages (see EARLY_GRADE_MAX) print every reading in hiragana — the
-// on/kun distinction isn't taught yet — so katakana starts at grade 3.
+// on/kun distinction isn't taught yet — so katakana starts at grade 3. That also
+// holds when reading-types.json didn't load (readingType null). Other modes have
+// no readingType: a word's katakana (消しゴム) stays as written.
 function displayReading(q, reading) {
-  if (q.readingType !== 'on') return reading;
-  return q.sourceGrade > EARLY_GRADE_MAX ? toKatakana(reading) : toHiragana(reading);
+  if (q.readingType === undefined) return reading;
+  if (q.sourceGrade <= EARLY_GRADE_MAX) return toHiragana(reading);
+  return q.readingType === 'on' ? toKatakana(reading) : reading;
 }
 
 // A drill-book page teaches one or two readings per kanji, and they are
@@ -964,30 +1087,33 @@ function displayReading(q, reading) {
 function taughtReadings(target) {
   const primary = primaryReading(target);
   const stem = matchKey(coreReading(primary));
-  return target.readings.filter((r) => r === primary || matchKey(coreReading(r)) === stem);
+  return askedReadings(target).filter((r) => r === primary || matchKey(coreReading(r)) === stem);
 }
 
 // Reading most recently asked per kanji id, this session only.
 const lastKanjiReading = {};
 
-// For a grade 1–2 question, limits every grade 1–2 candidate to the readings a
-// pupil has been taught (its taught readings plus BOOK_LATER_READINGS), so
-// untaught ones (青 しょう, 百 もも) can't show up as options. Later-grade
-// candidates are left alone.
-// Reverse and Learn show readings straight from the data (on'yomi in
+// Reverse, Learn and search show readings straight from the data (on'yomi in
 // katakana); grade 1–2 kanji print them in hiragana like the book, matching
 // displayReading() in the quiz. Display only — never used for comparisons.
 function gradeScript(target, reading) {
   return target.sourceGrade <= EARLY_GRADE_MAX ? toHiragana(reading) : reading;
 }
 
-function earlyGradePool(itemList) {
+// Where the choices of a kanji question come from: every item with only the
+// readings it can be asked for. For a grade 1–2 question (`early`) that limits
+// every grade 1–2 candidate to the readings a pupil has been taught (its taught
+// readings plus BOOK_LATER_READINGS), so untaught ones (青 しょう, 百 もも) can't
+// show up as options.
+function choicePool(itemList, early) {
   return itemList.map((item) => {
-    if (item.sourceGrade > EARLY_GRADE_MAX) return item;
-    const later = BOOK_LATER_READINGS[item.kanji] || [];
-    const taught = new Set(taughtReadings(item));
-    const readings = item.readings.filter((r) => taught.has(r) || later.includes(toHiragana(r)));
-    return readings.length ? { ...item, readings } : item;
+    let readings = askedReadings(item);
+    if (early && item.sourceGrade <= EARLY_GRADE_MAX) {
+      const later = BOOK_LATER_READINGS[item.kanji] || [];
+      const taught = new Set(taughtReadings(item));
+      readings = readings.filter((r) => taught.has(r) || later.includes(toHiragana(r)));
+    }
+    return { ...item, readings };
   });
 }
 
@@ -1011,7 +1137,7 @@ function buildKanjiQuestion(target, itemList) {
   const taughtKeys = new Set(taught.map((r) => matchKey(coreReading(r))));
   const early = target.sourceGrade <= EARLY_GRADE_MAX;
   const bookLater = BOOK_LATER_READINGS[target.kanji] || [];
-  const later = target.readings.filter((r) => !taughtKeys.has(matchKey(coreReading(r))) && (!early || bookLater.includes(toHiragana(r))));
+  const later = askedReadings(target).filter((r) => !taughtKeys.has(matchKey(coreReading(r))) && (!early || bookLater.includes(toHiragana(r))));
   const useLater = learned && later.length > 0 && Math.random() < 0.5;
   const pool = useLater ? later : taught;
   // Don't repeat the reading just asked for this kanji when there's a choice.
@@ -1020,8 +1146,8 @@ function buildKanjiQuestion(target, itemList) {
   lastKanjiReading[base.id] = correctReading;
   const readingType = types ? readingTypeOf(target, correctReading) : null;
   const distractors = DistractorGenerator.generate(
-    { ...base, reading: correctReading, otherReadings: target.readings, readingType },
-    early ? earlyGradePool(itemList) : itemList,
+    { ...base, reading: correctReading, otherReadings: [...target.readings, ...(target.otherReadings || [])], readingType },
+    choicePool(itemList, early),
   );
   return {
     text: base.text,
@@ -1094,7 +1220,13 @@ function buildReverseQuestion(target, itemList) {
     grade: target.sourceGrade,
     frequency: target.frequency,
   };
-  const distractors = DistractorGenerator.generateKanji(question, itemList);
+  // Another kanji with this reading and a meaning in common is just as right
+  // (はや.い "fast": 速 and 早), so it can't be one of the wrong choices.
+  const alsoRight = RecallPrompt.alternatives(
+    { kanji, reading: foldSearchText(reading), meaning: target.meaning },
+    itemList.flatMap((e) => e.readings.map((r) => ({ kanji: e.kanji, reading: foldSearchText(r), meaning: e.meaning }))),
+  );
+  const distractors = DistractorGenerator.generateKanji(question, itemList.filter((e) => !alsoRight.includes(e.kanji)));
   const options = shuffle([kanji, ...distractors]);
   return {
     text: kanji,
@@ -1233,6 +1365,11 @@ function loadOptionalData(url) {
 // kanji mode falls back to untyped single-reading questions.
 const loadReadingTypes = () => loadOptionalData('data/reading-types.json');
 
+// { kanji: [reading, ...] }: right readings the grade file doesn't list (変
+// かえる), so they aren't offered as wrong ones (built by
+// scripts/build-other-readings.py).
+const loadOtherReadings = () => loadOptionalData('data/other-readings.json');
+
 // { kanji: { reading: [{ word, reading, gloss }, ...] } }, at most two words per
 // reading (built by scripts/build-reading-examples.py). See quizExamples().
 const loadReadingExamples = () => loadOptionalData('data/reading-examples.json');
@@ -1266,10 +1403,12 @@ async function loadData(mode, grade) {
   if (asksMeaning(mode)) {
     entries = entries.filter((entry) => RecallPrompt.glosses(entry.meaning).length > 0);
   }
+  ProgressManager.markRemoved(mode, grade, entries.map(itemText));
   const usesKanjiFile = ['kanji', 'reverse'].includes(baseMode(mode));
   if (usesKanjiFile) loadKanjiParts(); // preload only: a round can start without it
-  const [types, readingExamples] = await Promise.all([
+  const [types, otherReadings, readingExamples] = await Promise.all([
     mode === 'kanji' ? loadReadingTypes() : {},
+    mode === 'kanji' ? loadOtherReadings() : {},
     usesKanjiFile ? loadReadingExamples() : {},
     usesKanjiFile ? loadSimilarKanji() : null,
   ]);
@@ -1277,6 +1416,7 @@ async function loadData(mode, grade) {
     ...entry,
     sourceGrade: grade,
     readingTypes: mode === 'kanji' ? types[entry.kanji] : undefined,
+    otherReadings: otherReadings[entry.kanji],
     readingExamples: readingExamples[entry.kanji],
     // Sentence and word answers only quiz the kanji's own reading — the
     // okurigana is already written out on screen (in the sentence, or in
@@ -1310,6 +1450,9 @@ function isGradeAvailable(grade, mode) {
 // round, since finishing a grade for the first time is exactly what makes
 // review become available.
 //
+// While reviews are due today the button counts them; otherwise it lists the
+// grades it covers.
+//
 // `leechCount`: optional — renderDashboard() already has this mode's count
 // (shared with renderRecommendation) and passes it through; the studyMode
 // toggle handler calls this alone, with no count to share, so it's computed
@@ -1317,9 +1460,10 @@ function isGradeAvailable(grade, mode) {
 function renderReviewButton(leechCount) {
   const mode = getSelectedMode();
   const grades = studiedGrades(mode);
-  const label = grades.length === 0
-    ? '学年を1つ終えると使えます'
-    : `${grades.map(gradeDisplayName).join('・')}`;
+  const dueCount = ProgressManager.getDueCount(mode);
+  const label = grades.length === 0 ? '学年を1つ終えると使えます'
+    : dueCount > 0 ? `きょう ${dueCount}問`
+    : grades.map(gradeDisplayName).join('・');
   el.btnReview.disabled = grades.length === 0;
   el.reviewCount.textContent = label;
   // No English gloss here (unlike にがて below) — with the two buttons sitting
@@ -1374,13 +1518,25 @@ function leechPickPool(mode) {
   ));
 }
 
+// The same for a normal ふくしゅう round: only questions answered before, because
+// a started grade still has plenty that were never seen. With nothing seen
+// there is nothing to narrow down to, so the whole pool stays.
+function seenPickPool(mode) {
+  return (itemList) => {
+    const seen = itemList.filter((entry) => ProgressManager.isSeen(
+      ProgressManager.getQuestionId(mode, entry.sourceGrade, itemText(entry)),
+    ));
+    return seen.length > 0 ? seen : itemList;
+  };
+}
+
 // Every cumulative-review variant funnels through here — quiz, Learn or
-// recall, over everything studied so far (`weak: false`: spaced-repetition
-// upkeep of material already introduced, as opposed to a grade button's job of
-// introducing a single fresh grade before its first quiz) or narrowed to just
-// this learner's stubborn kanji (`weak: true` — startSession's pickPool narrows *which questions get picked* to
-// leeches only via leechPickPool, mirroring a teacher spending review time on
-// a learner's weak spots instead of re-drilling everything).
+// recall, over everything studied so far (`weak: false`, seenPickPool:
+// spaced-repetition upkeep of material already introduced, as opposed to a
+// grade button's job of introducing a single fresh grade before its first quiz)
+// or narrowed to just this learner's stubborn kanji (`weak: true`,
+// leechPickPool), mirroring a teacher spending review time on a learner's weak
+// spots instead of re-drilling everything.
 async function startCumulative(mode, { weak = false } = {}) {
   const grades = studiedGrades(mode);
   if (grades.length === 0) return;
@@ -1389,13 +1545,23 @@ async function startCumulative(mode, { weak = false } = {}) {
     isReview: true,
     studyMode: studyModeFor(mode),
     load: cumulativeLoader(mode, grades),
-    pickPool: weak ? leechPickPool(mode) : null,
+    pickPool: weak ? leechPickPool(mode) : seenPickPool(mode),
   });
 }
 
 async function startSession(mode, { grade, isReview = false, studyMode, load, pickPool = null }) {
   el.loadError.classList.add('hidden');
+  const myLookupGen = ++lookupGen; // cancels a still-loading lookup or round
   try {
+    const itemList = await load();
+    // A reading and meaning can fit a kanji from any grade. Without the full
+    // index, only this round's own grades are checked.
+    const index = studyMode === 'recall' && baseMode(mode) === 'reverse'
+      ? await loadKanjiIndex().catch(() => itemList) : [];
+    // A lookup or another round opened while this one was still loading wins
+    // (it's the later, deliberate action). Nothing above touches `state`, so
+    // the running round keeps its own data.
+    if (lookupGen !== myLookupGen) return;
     state.mode = mode;
     state.grade = grade;
     state.isReview = isReview;
@@ -1403,19 +1569,10 @@ async function startSession(mode, { grade, isReview = false, studyMode, load, pi
     state.isRecall = studyMode === 'recall';
     state.card = null;
     state.isLookup = false;
-    const myLookupGen = ++lookupGen; // cancels a still-loading lookup
-    state.itemList = await load();
-    // A reading and meaning can fit a kanji from any grade. Without the full
-    // index, only this round's own grades are checked.
-    if (state.isRecall && baseMode(mode) === 'reverse') {
-      const all = await loadKanjiIndex().catch(() => state.itemList);
-      state.kanjiPrompts = all.map((entry) => ({
-        kanji: entry.kanji, reading: toHiragana(primaryReading(entry)), meaning: entry.meaning,
-      }));
-    }
-    // A lookup opened while this session was still loading wins (it's the
-    // later, deliberate action); don't overwrite it with a stale round.
-    if (lookupGen !== myLookupGen) return;
+    state.itemList = itemList;
+    state.kanjiPrompts = index.map((entry) => ({
+      kanji: entry.kanji, reading: toHiragana(primaryReading(entry)), meaning: entry.meaning,
+    }));
     // Stored as the filter function itself (not its result) — see the
     // doc comment on state.pickPool for why startRound() re-applies it fresh
     // on every round rather than freezing the leech set here.
@@ -1423,6 +1580,7 @@ async function startSession(mode, { grade, isReview = false, studyMode, load, pi
     renderDashboard();
     startRound();
   } catch (err) {
+    if (lookupGen !== myLookupGen) return;
     console.error(err);
     el.loadError.textContent = location.protocol === 'file:'
       ? '読み込みに失敗しました。サーバー経由で開いてください（上の注意を参照）。'
@@ -1432,27 +1590,25 @@ async function startSession(mode, { grade, isReview = false, studyMode, load, pi
 }
 
 function startRound() {
-  // pickPool (set only for a にがて round — see leechPickPool) narrows which
-  // questions get selected; buildQuestion below always gets the full
+  // pickPool (set only for a review round — see seenPickPool and leechPickPool)
+  // narrows which questions get selected; buildQuestion always gets the full
   // state.itemList regardless, so distractor generation keeps its normal
   // candidate pool even when only a handful of leeches are being drilled.
   // Re-applied here (rather than once in startSession) so Retry — which
   // calls startRound() directly — picks up any leech cleared or newly
   // created by the round just played, instead of reusing a stale snapshot.
   const pool = state.pickPool ? state.pickPool(state.itemList) : state.itemList;
+  // No weak spot left: the round just played cleared the last one, or the only
+  // one is a word that the data no longer has.
+  if (pool.length === 0) {
+    renderDashboard();
+    showScreen('home');
+    return;
+  }
   const configuredSize = SettingsManager.get('roundSize');
   const roundSize = configuredSize === 'all' ? pool.length : configuredSize;
   const count = Math.min(roundSize, pool.length);
-  const picks = pickQuestions(pool, state.mode, count);
-  state.questions = picks.map((entry) => {
-    if (state.isRecall) return buildRecallCard(entry, state.mode);
-    if (state.isLearn) {
-      return state.mode === 'reverse' ? buildReverseCard(entry) : buildCard(entry, state.mode);
-    }
-    return state.mode === 'reverse'
-      ? buildReverseQuestion(entry, state.itemList)
-      : buildQuestion(entry, state.itemList, state.mode);
-  });
+  state.questions = pickQuestions(pool, state.mode, count).map((entry) => ({ entry }));
   state.index = 0;
   state.score = 0;
   state.missed = [];
@@ -1462,6 +1618,18 @@ function startRound() {
   state.hintedItems = [];
   showScreen('quiz');
   renderQuestion();
+}
+
+// Finding wrong choices compares the item with the whole pool, so a question is
+// only built when it is shown: a 全部 round at once would freeze the page.
+function buildRoundQuestion(entry) {
+  if (state.isRecall) return buildRecallCard(entry, state.mode);
+  if (state.isLearn) {
+    return state.mode === 'reverse' ? buildReverseCard(entry) : buildCard(entry, state.mode);
+  }
+  return state.mode === 'reverse'
+    ? buildReverseQuestion(entry, state.itemList)
+    : buildQuestion(entry, state.itemList, state.mode);
 }
 
 const INSTRUCTION_TEXT = {
@@ -2119,6 +2287,8 @@ function renderQuestion() {
   el.quizRecall.classList.add('hidden');
   el.quizHook.classList.add('hidden');
   el.quizHookInput.value = '';
+  const { entry } = state.questions[state.index];
+  if (entry) state.questions[state.index] = buildRoundQuestion(entry);
   const q = state.questions[state.index];
   const base = baseMode(state.mode);
   const isReverse = base === 'reverse';
@@ -2449,6 +2619,9 @@ document.addEventListener('keydown', (e) => {
 
   if (state.screen === 'quiz' && state.isLearn) {
     if (e.key === '0') { el.btnQuit.click(); return; }
+    if (ARROW_DELTAS[e.key]) { e.preventDefault(); navigate(...ARROW_DELTAS[e.key]); return; }
+    // A held-down key repeats; only the first press may grade.
+    if (e.repeat) { e.preventDefault(); return; }
     const index = Number(e.key) - 1;
     if (!(index >= 0 && index < 4)) return;
     const btn = el.quizGradeButtons.children[index];
@@ -2556,6 +2729,15 @@ function kanjiCharMap(index) {
   return kanjiCharMaps.get(index);
 }
 
+// How well a meaning fits an English query, best first: a whole meaning ("ear"
+// for 耳), a whole word, the start of a word, any letters (学 "learning").
+function meaningRank(meaning, query) {
+  if (RecallPrompt.glosses(meaning).some((gloss) => RecallPrompt.normalizeGloss(gloss) === query)) return 0;
+  const at = ` ${meaning.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ')} `;
+  if (at.includes(` ${query} `)) return 1;
+  return at.includes(` ${query}`) ? 2 : 3;
+}
+
 // Kanji characters typed in the query come first, in typed order (exact
 // matches); otherwise fall back to reading, then meaning, substring matches.
 function searchKanji(index, rawQuery) {
@@ -2581,6 +2763,10 @@ function searchKanji(index, rawQuery) {
   // (がくもん); Array.sort is stable, so grade order is kept within each.
   const whole = (e) => e.readings.some((r) => foldSearchText(coreReading(r)) === folded.replace(/\s/g, ''));
   if (isKana) items.sort((a, b) => Number(whole(b)) - Number(whole(a)));
+  else {
+    const ranks = new Map(items.map((e) => [e, meaningRank(e.meaning, lower)]));
+    items.sort((a, b) => ranks.get(a) - ranks.get(b));
+  }
   return { exact: false, items: items.slice(0, SEARCH_MAX_RESULTS), missing: [] };
 }
 
@@ -2614,7 +2800,7 @@ async function runSearch() {
     : result.items.map((e, i) =>
       `<li><button type="button" class="search-result" data-i="${i}">` +
       `<span class="search-result-kanji">${escapeHtml(e.kanji)}</span>` +
-      `<span class="search-result-reading">${e.readings.map(readingHTML).join('、')}</span>` +
+      `<span class="search-result-reading">${e.readings.map((r) => readingHTML(gradeScript(e, r))).join('、')}</span>` +
       `<span class="search-result-meaning">${escapeHtml(e.meaning || '')}</span></button></li>`
     ).join('');
   if (result.missing.length > 0 && result.items.length > 0) {
@@ -2841,6 +3027,9 @@ function renderExamples(q, force = false) {
 function gradeCard(quality) {
   if (state.isRecall) { gradeRecallCard(quality); return; }
   if (!state.isLearn) return;
+  // The next card's buttons appear where the last ones were: ignore the second
+  // half of a double tap, as a recall card does.
+  if (performance.now() - state.questionShownAt < RecallCard.SETTLE_MS) return;
   const q = state.questions[state.index];
 
   ProgressManager.recordLearnAnswer(state.mode, q.sourceGrade, q.text, quality);
@@ -2989,7 +3178,7 @@ function handleAnswer(selected, btnEl) {
       let waited = false;
       let spoken = false;
       const maybeAdvance = () => {
-        if (waited && spoken && gen === renderGen && state.screen === 'quiz') advanceQuestion();
+        if (waited && spoken && !state.awaitingContinue && gen === renderGen && state.screen === 'quiz') advanceQuestion();
       };
       state.advanceTimer = setTimeout(() => { state.advanceTimer = null; waited = true; maybeAdvance(); }, delay);
       speakReading(spokenText, () => { spoken = true; maybeAdvance(); });
@@ -3001,9 +3190,23 @@ function handleAnswer(selected, btnEl) {
     // the learner dwell on the revealed answer as long as they like and continue
     // with a tap/click or →/Enter/Space (see the quiz keydown handler).
     if (spokenText) speakReading(spokenText);
-    state.awaitingContinue = true;
-    el.quizContinue.classList.remove('hidden');
+    waitForContinue();
   }
+}
+
+function waitForContinue() {
+  state.awaitingContinue = true;
+  el.quizContinue.classList.remove('hidden');
+}
+
+// Opening Settings on a revealed answer stops it from moving on by itself: the
+// next question would appear behind the dialog, even after 自動で次へ is
+// switched off there. つづける moves on instead.
+function holdRevealedAnswer() {
+  if (state.screen !== 'quiz' || !state.lastAnswer || state.awaitingContinue) return;
+  clearTimeout(state.advanceTimer);
+  state.advanceTimer = null;
+  waitForContinue();
 }
 
 // Moves to the next question (or the summary). The single exit point for both

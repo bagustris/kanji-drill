@@ -109,7 +109,8 @@ BAD_SENSE = re.compile(r'<misc>&(vulg|derog|X|sens);')
 # Usable only when a reading has nothing better (停まる, 朕).
 LAST_RESORT = re.compile(r'<misc>&(arch|obs|rare|dated);|<ke_inf>&rK;')
 BAD_GLOSS = re.compile(r'\b(sex\w*|rap(e|ist)|prostitut\w*|brothel|genital\w*|penis|vagina\w*|semen|ejaculat\w*|'
-                       r'masturbat\w*|porn\w*|suicide|incest|lewd\w*|erotic\w*|buttocks|adulter\w*|harlot|whore)\b', re.I)
+                       r'masturbat\w*|porn\w*|suicide|incest|lewd\w*|erotic\w*|buttocks|adulter\w*|harlot|whore|arse|underboob|nipple|fellatio|phimosis)\b', re.I)
+CRUDE_WORD = 'ケツ'  # ケツが青い has a harmless gloss
 tags = lambda block, tag: [unescape(x) for x in re.findall(rf'<{tag}(?:\s[^>]*)?>(.*?)</{tag}>', block, re.S)]
 
 
@@ -166,7 +167,7 @@ for m in re.finditer(r'<entry>(.*?)</entry>', xml, re.S):
                 continue
             sense = sense_for(senses, word, tags(rb, 'reb')[0], ki == 0, spellings)
             glosses = tags(sense, 'gloss') if sense else []
-            if not glosses or BAD_SENSE.search(sense) or BAD_GLOSS.search(' '.join(glosses)):
+            if not glosses or CRUDE_WORD in word or BAD_SENSE.search(sense) or BAD_GLOSS.search(' '.join(glosses)):
                 continue
             kana_usually = '&uk;' in sense
             gloss = glosses[0]
@@ -199,7 +200,7 @@ for g, e in entries:
         core, _, tail = fold(r).partition('.')
         cands = []
         for i, x in enumerate(e.get('examples', [])):
-            if x.get('reading') and core in readings_used(key, x['word'], x['reading']):
+            if x.get('reading') and not BAD_GLOSS.search(x['gloss']) and core in readings_used(key, x['word'], x['reading']):
                 cands.append(((okurigana_fit(x['word'], kanji, tail), 0, i), x['word'], x['reading'], x['gloss']))
         for t, uk, alt, nf, word, reading, gloss in by_kanji[key]:
             # A rare homograph (円錐 まるぎり) would clash with the usual word (えんすい);

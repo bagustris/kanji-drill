@@ -63,5 +63,24 @@ const SettingsManager = (() => {
     save(settings);
   }
 
-  return { get, set };
+  // Whether a backup's record can be loaded safely (js/backup.js). A setting may
+  // be missing (it gets its default) or unknown (from another version).
+  function isValidRecord(record) {
+    return Backup.isRecord(record) && Object.keys(DEFAULTS).every((key) => {
+      const value = record[key];
+      if (value === undefined) return true;
+      if (key === 'roundSize') return value === 'all' || (Number.isInteger(value) && value > 0);
+      if (key === 'studyMode') return ['quiz', 'learn', 'recall'].includes(value);
+      return typeof value === 'boolean' || (key === 'playAudio' && value === null);
+    });
+  }
+
+  const backup = {
+    key: STORAGE_KEY,
+    read: load,
+    isValid: isValidRecord,
+    write: (record) => Backup.replaceRecord(STORAGE_KEY, record),
+  };
+
+  return { get, set, backup };
 })();

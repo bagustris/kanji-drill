@@ -20,9 +20,11 @@ class FakeDate extends Date {
   constructor(...args) { super(...(args.length ? args : [now])); }
   static now() { return now; }
 }
-let store = {};
+const store = {};
+let onStorage = null;
 const context = vm.createContext({
   Date: FakeDate,
+  addEventListener: (type, listener) => { onStorage = listener; },
   localStorage: {
     getItem: (k) => (k in store ? store[k] : null),
     setItem: (k, v) => { store[k] = String(v); },
@@ -47,7 +49,7 @@ const RECALL = { recall: true };
 
 let failures = 0;
 function test(name, fn) {
-  store = {};
+  P.resetAll();
   try { fn(); console.log(`  ok  ${name}`); } catch (err) { failures += 1; console.log(`FAIL  ${name}\n      ${err.message}`); }
 }
 
@@ -170,8 +172,9 @@ test('again lapses: due now, and counted as a miss', () => {
 
 test('hard, good and easy each move the schedule once', () => {
   const next = (quality) => {
-    store = {};
+    P.resetAll();
     P.recordLearnAnswer('kanji', 1, '山', 'good', RECALL);
+    now += DAY;
     return P.recordLearnAnswer('kanji', 1, '山', quality, RECALL).interval;
   };
   assert.equal(next('hard'), 1.2);
@@ -194,13 +197,21 @@ test('recall has its own totals; quiz accuracy and history do not move', () => {
 });
 
 test('a pass with a hint is not recall, does not grow the interval, is not a miss', () => {
-  ['good', 'good', 'good'].forEach((quality) => P.recordLearnAnswer('kanji', 1, '山', quality, RECALL));
+  [0, 1, 3].forEach((days) => { now += days * DAY; P.recordLearnAnswer('kanji', 1, '山', 'good', RECALL); });
   assert.equal(stats('kanji', 1, '山').interval, 6.25);
   P.recordLearnAnswer('kanji', 1, '山', 'hard', { recall: true, hinted: true });
   const s = stats('kanji', 1, '山');
   assert.equal(s.interval, 3.125);
   same([s.seen, s.correct, s.wrong], [4, 3, 0]);
   same(s.recall, { seen: 4, recalled: 3, hinted: 1 });
+});
+
+test('a pass with a hint before the due day never puts the review off', () => {
+  [0, 1, 3].forEach((days) => { now += days * DAY; P.recordLearnAnswer('kanji', 1, '山', 'good', RECALL); });
+  const { dueAt } = stats('kanji', 1, '山');
+  now += 5 * DAY; // due in 1.25 days, half the interval is 3.125
+  P.recordLearnAnswer('kanji', 1, '山', 'hard', { recall: true, hinted: true });
+  same([stats('kanji', 1, '山').interval, stats('kanji', 1, '山').dueAt], [3.125, dueAt]);
 });
 
 test('a first pass with a hint comes back in a day', () => {
@@ -260,6 +271,7 @@ test('progress saved before recall existed loads unchanged', () => {
     history: [true, false],
   };
   store['kanji-drill-progress'] = JSON.stringify(old);
+  onStorage({ key: 'kanji-drill-progress' });
   const s = P.getGradeStats('kanji', 1);
   same([s.answered, s.correct, s.accuracy, s.recallAnswered, s.practised], [10, 9, 90, 0, 10]);
   assert.equal(P.getGradeStatus('meaning', 1), 'new');

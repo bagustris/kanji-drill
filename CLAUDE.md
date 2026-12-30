@@ -28,6 +28,8 @@ node js/learning/distractors/__tests__/run-tests.js
 node js/learning/review/__tests__/run-tests.js
 node js/learning/recall/__tests__/run-tests.js
 node js/__tests__/progress-tests.js
+node js/__tests__/backup-tests.js
+node js/__tests__/app-tests.js
 ```
 
 Those are the only test suites in the repo. `ReviewScheduler`,
@@ -60,6 +62,7 @@ index.html            Markup + script load order for all three screens
 js/settings.js         SettingsManager — user prefs (localStorage: kanji-drill-settings)
 js/progress.js         ProgressManager — learning history (localStorage: kanji-drill-progress)
 js/progress-view.js    ProgressView — read-only rendering of ProgressManager data
+js/backup.js           Backup — backup file format and safe replacing of records (loaded first)
 js/learning/           Adaptive Learning Engine (question ordering) — see below
 js/learning/review/    ReviewScheduler — spaced-repetition intervals — see below
 js/learning/recall/    RecallCard, RecallPrompt — cards without choices — see below
@@ -76,11 +79,27 @@ only one for preferences. `ProgressView` only reads/renders — it computes
 nothing. Keep this separation when editing: e.g. a new stat needs a getter
 added to `ProgressManager`, not ad-hoc `localStorage` reads elsewhere.
 
-Inside `ProgressManager`, read-only getters use `readSnapshot()` (memoized
-parse) and write paths use `load()` (always fresh). That split is load-bearing
+Both have a `backup` object (`key`, `read`, `isValid`, `write`) that `js/backup.js`
+uses for the backup file. A new or changed field must be added to `isValidRecord`
+in the same file, optional, so that older backups still load.
+
+Inside `ProgressManager`, read-only getters use `readSnapshot()` (parsed once,
+until `forgetSnapshot()`, which everything that writes the record must call) and
+write paths use `load()` (always fresh). That split is load-bearing
 for performance, not cosmetic — see README "Progress tracking". The snapshot
 is shared: **never return a piece of it uncopied**, and note that a spread is
 shallow (`getQuestionStats` copies `latencies`/`confusions` explicitly).
+
+### Rounds and screens
+
+- `startRound()` only picks the items (`{ entry }`); `renderQuestion()` builds each question when it is
+  shown, because choosing distractors is slow on a large pool. Don't read other fields of a question that
+  hasn't been shown yet.
+- An empty pool (no weak spot left) goes back to the home screen.
+- Browser history has one entry per open layer (a round or its summary, and Settings), so the phone's Back
+  button closes the top one. `showScreen()`, `openSettings()` and `closeSettings()` call `syncHistory()`; a new
+  overlay must be counted in `openLayers()`.
+- `loadData()` marks stored questions that are no longer in the data (`gone`), so they stop counting.
 
 ### Cumulative review — the `sourceGrade` invariant
 
@@ -100,8 +119,8 @@ Picks *which* question comes next (instead of plain random), via a
 strategy-pattern pipeline: `QuestionSelector` → reads stats from
 `ProgressManager` → scores candidates through a pluggable
 `QuestionSelectionStrategy` (default: `SpacedRepetitionStrategy`, config in
-`QuestionSelectorConfig.js`) → ranks → picks randomly from the top slice,
-avoiding recent repeats. Strategies must be pure functions (no
+`QuestionSelectorConfig.js`) → ranks (`rank()`, once per round) → picks randomly
+from the top slice, avoiding recent repeats (`pick()`, once per question). Strategies must be pure functions (no
 `localStorage`/`ProgressManager` access, no randomness, deterministic) — so
 anything clock-derived (`daysSinceLastSeen`, `daysUntilDue`) or aggregated
 (`medianLatencyMs`) is precomputed in `QuestionSelector.buildStats()` and
@@ -112,9 +131,12 @@ passed in via `stats`.
 `ReviewScheduler.nextIntervalDays(stats, isCorrect, latencyMs, config)` owns
 the SM-2-style interval ladder (wrong → 0/due-now; first correct → 1 day;
 correct → `× 2.5`, or `× 1.2` if slower than `slowAnswerMs`; capped at
-`maxIntervalDays`). It's pure and returns an *interval*, never a due date —
+`maxIntervalDays`; an answer before the due day only counts for the days passed,
+`stats.earlyDays`). It's pure and returns an *interval*, never a due date —
 `ProgressManager.recordAnswer()` stamps `dueAt = lastSeen + interval` and
-persists `interval`/`dueAt`/`latencies` on the question stat. That call is
+persists `interval`/`dueAt`/`latencies` on the question stat. Ask
+`ProgressManager.isDue()` whether something is due (by calendar day); don't
+compare `dueAt` with the clock. That call is
 guarded by `typeof ReviewScheduler !== 'undefined'` because the distractor
 test harness loads `progress.js` without the learning modules; don't remove
 the guard.
@@ -160,8 +182,11 @@ Taught readings (`taughtReadings()`: `PRIMARY_READING_OVERRIDE` / first-listed,
 plus its stem) come first; once the kanji has been answered correctly, its
 other readings are asked ~half the time, as the book teaches them on later
 pages. There is no word-in-context question. `question.otherReadings`
-keeps the target's own readings out of a bare question's distractors. Reverse/Learn still use `primaryReading()`.
-Re-run `scripts/build-reading-types.py` when the submodule's grade files change.
+keeps the target's own readings out of a bare question's distractors, including right ones the grade file
+leaves out (`data/other-readings.json`). Reverse/Learn still use `primaryReading()`.
+`UNASKED_READINGS` lists readings in the data that kanji mode must neither ask nor offer: read
+`askedReadings(entry)`, not `entry.readings`, when building a question.
+Re-run `scripts/build-reading-types.py` and `scripts/build-other-readings.py` when the submodule's grade files change.
 The bare question's reveal also shows up to two look-alike kanji (`renderSimilar()`, data from
 `data/similar-kanji.json`, built by `scripts/build-similar-kanji.py` — re-run it too): neighbours the
 learner has answered correctly, or whose reading they just picked wrongly.
@@ -259,6 +284,7 @@ tracking" / data section before assuming a reading is wrong.
 
 - `kanji-drill-progress` — per-question stats, per-grade totals, answer
   history, per-question confusion counts (used by both engines above).
+- `<key>.before-restore` — the record the last restored backup replaced.
 - `kanji-drill-settings` — `showMeaning`, `roundSize`, `playAudio`,
   `autoAdvance`, `showExamples`, `strokeAnimation`, `studyMode`
   (`quiz`, `learn` or `recall`), and others (see `DEFAULTS`).

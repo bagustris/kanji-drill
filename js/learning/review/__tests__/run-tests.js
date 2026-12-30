@@ -116,6 +116,16 @@ test('legacy stats with no interval field still graduate', () => {
   assert.equal(ReviewScheduler.nextIntervalDays(undefined, true, 500), 1);
 });
 
+test('an answer before the due date counts only for the days that passed', () => {
+  const next = (earlyDays, latency = 800) => ReviewScheduler.nextIntervalDays({ interval: 10, earlyDays }, true, latency);
+  assert.equal(next(0), 10, 'a repeat minutes later changes nothing');
+  assert.equal(next(3), 10, 'never shorter than it was');
+  assert.equal(next(6), 15);
+  assert.equal(next(9, 6000), 9 * 1.2, 'slow answers keep their smaller ease');
+  assert.equal(ReviewScheduler.nextIntervalDays({ interval: 10, earlyDays: 3 }, false, 800), 0, 'a miss still resets');
+  assert.equal(ReviewScheduler.nextIntervalDays({ interval: 170, earlyDays: 100 }, true, 800), ReviewSchedulerConfig.maxIntervalDays);
+});
+
 test('is pure — does not mutate the stats it is given', () => {
   const input = { interval: 4 };
   ReviewScheduler.nextIntervalDays(input, true, 500);
@@ -154,6 +164,14 @@ test('"easy" grows the interval by more than "good"', () => {
 test('interval growth is capped for flashcard grading too', () => {
   const capped = ReviewScheduler.nextIntervalDaysForGrade({ interval: 170 }, 'easy');
   assert.equal(capped, ReviewSchedulerConfig.maxIntervalDays);
+});
+
+test('early flashcard grades follow the same rule', () => {
+  const next = (quality, earlyDays) => ReviewScheduler.nextIntervalDaysForGrade({ interval: 10, earlyDays }, quality);
+  assert.equal(next('good', 0), 10);
+  assert.equal(next('easy', 4), 13);
+  assert.equal(next('hard', 9), 9 * 1.2);
+  assert.equal(next('again', 0), 0);
 });
 
 test('is pure — does not mutate the stats it is given', () => {

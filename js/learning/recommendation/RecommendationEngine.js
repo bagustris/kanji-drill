@@ -15,13 +15,14 @@ const RecommendationEngine = (() => {
   // `grades`: every grade for the current mode, in ascending grade-number
   // order (the order the grade buttons render in — see renderDashboard),
   // as { grade, name, answered, accuracy }. `leechCount`:
-  // ProgressManager.getLeechCount(mode) for that same mode.
+  // ProgressManager.getLeechCount(mode) for that same mode, `dueCount`:
+  // ProgressManager.getDueCount(mode).
   //
   // Priority mirrors how a teacher would triage a learner's progress: fix a
   // grade that's actively struggling before tidying up scattered weak spots,
-  // only suggest moving forward once both are clear, and fall back to
-  // maintenance review once nothing is currently weak.
-  function recommend({ grades, leechCount }) {
+  // then today's reviews, only suggest moving forward once those are clear, and
+  // fall back to maintenance review once nothing is currently weak.
+  function recommend({ grades, leechCount, dueCount = 0 }) {
     const studied = grades.filter((g) => g.answered > 0);
 
     const weakestGrade = studied
@@ -41,6 +42,14 @@ const RecommendationEngine = (() => {
         type: 'weak',
         text: `にがてが${leechCount}問たまっています`,
         sub: `${leechCount} weak spot${leechCount === 1 ? '' : 's'} waiting for review`,
+      };
+    }
+
+    if (dueCount > 0) {
+      return {
+        type: 'review',
+        text: `きょうの復習が${dueCount}問あります`,
+        sub: `${dueCount} review${dueCount === 1 ? '' : 's'} due today`,
       };
     }
 

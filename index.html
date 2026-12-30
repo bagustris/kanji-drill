@@ -118,6 +118,16 @@
       <p class="about-app">漢字ドリル — Kanji Drill <span class="about-version" id="about-version">v2026-12-29.3</span></p>
       <a class="about-link" href="https://github.com/bagustris/kanji-drill" target="_blank" rel="noopener noreferrer">貢献・問題報告<span>Contribute / report an issue on GitHub</span></a>
     </div>
+
+    <div class="settings-row settings-row-column">
+      <span class="settings-row-label">バックアップ<span>Backup</span></span>
+      <div class="settings-buttons">
+        <button id="btn-backup-save" type="button" class="settings-install-btn">保存<span>Save</span></button>
+        <button id="btn-backup-restore" type="button" class="settings-install-btn">読み込む<span>Restore</span></button>
+      </div>
+      <input id="backup-file" type="file" accept=".json,application/json" hidden>
+      <p id="settings-backup-hint" class="settings-install-hint hidden" role="status" aria-live="polite"></p>
+    </div>
   </div>
 </div>
 
@@ -161,7 +171,7 @@
     <h3 class="grade-section-heading">小学校<span>Elementary School</span></h3>
     <div class="grade-grid">
       <button class="grade-btn" data-grade="1"><span class="key-badge key-badge-corner">1</span>1年生<span class="grade-count" data-kanji-count="80字" data-word-count="183語" data-sentence-count="160文">80字</span></button>
-      <button class="grade-btn" data-grade="2"><span class="key-badge key-badge-corner">2</span>2年生<span class="grade-count" data-kanji-count="160字" data-word-count="471語" data-sentence-count="320文">160字</span></button>
+      <button class="grade-btn" data-grade="2"><span class="key-badge key-badge-corner">2</span>2年生<span class="grade-count" data-kanji-count="160字" data-word-count="470語" data-sentence-count="320文">160字</span></button>
       <button class="grade-btn" data-grade="3"><span class="key-badge key-badge-corner">3</span>3年生<span class="grade-count" data-kanji-count="200字" data-word-count="662語" data-sentence-count="400文">200字</span></button>
       <button class="grade-btn" data-grade="4"><span class="key-badge key-badge-corner">4</span>4年生<span class="grade-count" data-kanji-count="202字" data-word-count="695語" data-sentence-count="404文">202字</span></button>
       <button class="grade-btn" data-grade="5"><span class="key-badge key-badge-corner">5</span>5年生<span class="grade-count" data-kanji-count="193字" data-word-count="695語" data-sentence-count="386文">193字</span></button>
@@ -255,6 +265,7 @@
 
 </main>
 
+<script src="js/backup.js"></script>
 <script src="js/settings.js"></script>
 <script src="js/audio.js"></script>
 <script src="js/progress.js"></script>

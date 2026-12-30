@@ -47,8 +47,9 @@ The main concept is "how kanji is read in particular words" and "how to associat
   merged with reading-quiz history). Its distractors are chosen for *reverse*
   confusability — homophones sharing the exact reading, then same-first-mora
   and same-meaning kanji — since the meaning on screen is what forces you to
-  discriminate between kanji that sound alike. See "Adaptive Distractor
-  Generation" below.
+  discriminate between kanji that sound alike. A kanji that fits both the reading
+  and the meaning (はや.い "fast": 速 and 早) is just as right, so it isn't offered.
+  See "Adaptive Distractor Generation" below.
 - **Spoken readings (読み上げ)** — an optional setting (**off by default**)
   that reads the reading aloud via the browser's built-in speech synthesis (no
   network, no bundled audio), adding the auditory channel an elementary
@@ -101,6 +102,8 @@ The main concept is "how kanji is read in particular words" and "how to associat
   > least 5 seconds (`EXAMPLES_READ_MS` in `js/app.js`) instead of the usual
   > reading-length-scaled delay, so there's time to skim the example before
   > the quiz moves on.
+
+  Opening Settings on a revealed answer stops the timer; つづける moves on.
 - **Recall first (思い出してから選ぶ)** — the four choices stay hidden until you
   tap 見る (or press Enter/Space/→), so you recall the answer before you can
   recognise it. Answer time is measured up to that tap. On by default.
@@ -136,7 +139,8 @@ The main concept is "how kanji is read in particular words" and "how to associat
 - **Spaced repetition** — every kanji carries its own review interval that
   grows as you answer it correctly (1 → 2.5 → 6.25 → 15.6 days …) and resets
   when you miss it, so you spend your time on what you're about to forget
-  rather than re-drilling what you already own. Progress is saved per kanji in
+  rather than re-drilling what you already own. Reviews are due by calendar day,
+  and the ふくしゅう button counts today's (きょう 12問). Progress is saved per kanji in
   `localStorage`, so it persists across sessions on the same device.
 - **Fluency-aware, not just accuracy-aware** — answer latency is tracked per
   kanji. A reading you get right but have to *think* about earns a much
@@ -145,14 +149,18 @@ The main concept is "how kanji is read in particular words" and "how to associat
 - **Cumulative review (ふくしゅう)** — a round that pools every grade you've
   already studied, instead of drilling one grade in isolation. Real schooling
   never drops earlier kanji; this is what keeps grade 1-2 from decaying while
-  you work through grade 5. It introduces **no new material** — only grades
-  you've already started are pooled — so it stays a review, not a firehose.
+  you work through grade 5. It introduces **no new material** — only questions
+  you've already answered are asked — so it stays a review, not a firehose.
+- **Backup (バックアップ)** — at the bottom of Settings, 保存 saves your progress,
+  settings and memory hooks to a file and 読み込む restores them, also on another
+  device or browser.
 - **Mobile-first UI** — a single quiz card and a two-column answer grid that
   works comfortably on a phone.
 
 > [!NOTE]
 > Progress is stored in your browser's `localStorage`, per device. There's no
-> account or sync — clearing site data (or switching browsers) resets it.
+> account or sync — clearing site data (or switching browsers) resets it, so
+> save a backup file now and then.
 
 ## Getting started
 
@@ -189,6 +197,7 @@ style.css          Layout and theming
 js/app.js          Screen navigation, question generation, quiz flow
 js/progress.js      Progress tracking (localStorage), via ProgressManager
 js/progress-view.js Renders the Progress Dashboard from ProgressManager data
+js/backup.js        Backup file format; replaces stored records safely
 js/learning/         Adaptive Learning Engine (question selection, review scheduling, distractor generation)
 vendor/kanji-data/       git submodule: https://github.com/bagustris/kanji-data (organized by
                          data domain, not by app)
@@ -306,8 +315,15 @@ GitHub Pages as it does locally.
   candidate per question, and re-parsing the whole blob each time made a
   cumulative round over grades 1-9 (2,136 candidates × 10 questions against a
   ~250KB blob) take **~34 seconds**. Memoizing the parse brought the same
-  round to ~230ms. The cache is invalidated by comparing the raw stored
-  string, so a write from another tab is picked up automatically.
+  round to ~230ms. The snapshot is kept until this tab saves something or a
+  `storage` event reports a write from another tab; it isn't compared with
+  storage on every read, because reading a string of a megabyte for every
+  candidate took seconds too.
+- **Backup file** (`js/backup.js`): `{ app, format, savedAt, data }`, where `data`
+  holds each `localStorage` record by key. `ProgressManager` and
+  `SettingsManager` read, check and write their own record. A file that isn't a
+  complete backup is refused without touching storage. The record a restore
+  replaces is kept once, under `<key>.before-restore`.
 - The snapshot is **shared and must never be mutated**. Getters copy what they
   hand out, including nested `latencies`/`confusions` — a bare spread is
   shallow, and aliasing those would let a caller silently corrupt the cache.
@@ -363,13 +379,17 @@ only from `ProgressManager`, and adds no new storage or network calls.
 ```
 Quiz (js/app.js)
   ↓
-QuestionSelector.select(pool)                    js/learning/QuestionSelector.js
+QuestionSelector.rank(pool), once per round       js/learning/QuestionSelector.js
   ↓
 ProgressManager.getQuestionStats(question.id)     js/progress.js
   ↓
 config.strategy.score(question, stats, config)    js/learning/strategies/SpacedRepetitionStrategy.js
   ↓
-rank candidates → keep top N% → pick one at random (avoiding recent repeats)
+rank candidates
+  ↓
+QuestionSelector.pick(ranked), once per question
+  ↓
+keep top N% → pick one at random (avoiding recent repeats)
   ↓
 return the next question
 ```
@@ -504,6 +524,13 @@ capped at `maxIntervalDays`. So a kanji answered fluently four times running
 climbs 1 → 2.5 → 6.25 → 15.6 days and stays out of your way, while one you
 keep hesitating over creeps up at 1.2× and stays in rotation.
 
+A question is due on the calendar day of `dueAt` (`ProgressManager.isDue()`), so
+one learned at 20:00 is due the whole next day. A right answer before that day
+only proves it was remembered for the days that passed: the new interval is
+`max(previous, days passed × ease)`, and when that is no longer than before, the
+due date stays too. Six right answers in one evening are still one review. A miss
+resets it as usual.
+
 Latency carries the signal that per-item ease would otherwise carry: the goal
 here is *reading fluency*, not just accuracy, so a correct-but-slow answer is
 treated as weaker evidence than a fluent one. Tunables live in
@@ -542,14 +569,16 @@ share nothing with the reading modes.
 The **ふくしゅう** button under the grade pickers starts a round pooling every
 grade you've already drilled in the current mode (it stays disabled, showing
 `学年を1つ終えると使えます`, until at least one grade has progress; once
-enabled it lists which grades it will cover, e.g. `1年生・3年生`).
+enabled it counts today's reviews, e.g. `きょう 12問`, or lists the grades it
+covers when none are due, e.g. `1年生・3年生`).
 
-Only *studied* grades are pooled, deliberately. Pooling all nine would flood a
+Only *studied* material is asked, deliberately. Pooling all nine would flood a
 beginner: unseen questions score `weights.unseen` (100), so a grade-1 learner
 would get a round of mostly never-seen junior-high kanji. Restricting the pool
-to grades already started means review introduces nothing new — it only stops
-what you've learned from decaying, which is the thing single-grade drilling
-can't do.
+to questions already answered (`seenPickPool()`) means review introduces nothing
+new — it only stops what you've learned from decaying, which is the thing
+single-grade drilling can't do. The started grades' other items still serve as
+wrong choices.
 
 **The invariant to preserve:** every loaded entry is tagged with
 `sourceGrade` (the grade whose file it came from), and a question's progress
@@ -624,6 +653,14 @@ kanji is never asked "how is it read?" — 虫 has two right answers. Kanji mode
   readings (木 もく/ぼく, 日 にち/じつ) are asked as further bare questions —
   about half of the time; the rest revisit the taught reading. Readings are
   met in words in word mode.
+- **Never asked.** The grade files also hold readings outside the 常用漢字表 that
+  no school book teaches (号 さけ.ぶ, 県 か.ける, 銀 しろがね). `UNASKED_READINGS`
+  in `js/app.js` lists them: kanji mode neither asks nor offers them, Learn mode
+  and search still show them.
+- **Never offered as wrong.** A right reading that the grade file leaves out
+  (温 あたた.める) comes from `data/other-readings.json`, built by
+  `scripts/build-other-readings.py` (re-run it after updating the submodule), and
+  can't be a wrong choice.
 
 **Kanji parts.** Under the kanji, each part shows a short meaning (清 = 氵 water +
 青 blue), following the "show meaning" setting. After answering, a part that
@@ -915,6 +952,8 @@ now, and that both modules are deterministic and non-mutating. Run it with:
 node js/learning/review/__tests__/run-tests.js
 node js/learning/recall/__tests__/run-tests.js
 node js/__tests__/progress-tests.js
+node js/__tests__/backup-tests.js
+node js/__tests__/app-tests.js
 ```
 
 ## Deployment

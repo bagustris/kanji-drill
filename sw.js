@@ -8,6 +8,7 @@ const CORE_ASSETS = [
   'style.css',
   'manifest.json',
   'CHANGELOG.md',
+  'js/backup.js',
   'js/settings.js',
   'js/audio.js',
   'js/progress.js',
@@ -29,6 +30,7 @@ const CORE_ASSETS = [
   'js/learning/distractors/DistractorGenerator.js',
   'js/app.js',
   'data/reading-types.json',
+  'data/other-readings.json',
   'data/reading-examples.json',
   'vendor/kanji-data/kanji/kyoiku-grade1.json',
   'vendor/kanji-data/kanji/kyoiku-grade2.json',
@@ -75,10 +77,22 @@ self.addEventListener('install', (event) => {
   self.skipWaiting();
 });
 
+// Stroke-order drawings are cached only once shown (there are over 2,000), so an
+// update takes along the ones the old cache has, or they'd be gone offline. The
+// next online view refreshes them like any other file.
+async function keepDrawings(oldKey) {
+  const [from, to] = await Promise.all([caches.open(oldKey), caches.open(CACHE_VERSION)]);
+  const drawings = (await from.keys()).filter((request) => request.url.includes('/stroke-order/kanjivg/'));
+  await Promise.all(drawings.map(async (request) => {
+    if (!(await to.match(request))) await to.put(request, await from.match(request));
+  }));
+}
+
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((key) => key.startsWith(CACHE_PREFIX) && key !== CACHE_VERSION).map((key) => caches.delete(key)))
+      Promise.all(keys.filter((key) => key.startsWith(CACHE_PREFIX) && key !== CACHE_VERSION)
+        .map((key) => keepDrawings(key).catch(() => {}).then(() => caches.delete(key))))
     )
   );
   self.clients.claim();

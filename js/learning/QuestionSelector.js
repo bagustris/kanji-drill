@@ -5,10 +5,11 @@
 // depends on a specific strategy implementation, only on the
 // QuestionSelectionStrategy contract).
 //
-// Flow: QuestionSelector.select(pool)
+// Flow: QuestionSelector.rank(pool), once per round
 //         -> ProgressManager.getQuestionStats(question.id) per candidate
 //         -> config.strategy.score(question, stats, config)
 //         -> rank candidates
+//       QuestionSelector.pick(ranked), once per question
 //         -> keep top config.selection.topCandidateRatio
 //         -> pick one at random (recently shown questions deprioritized)
 //         -> remember the pick, return it
@@ -68,45 +69,54 @@ const QuestionSelector = (() => {
   }
 
   /**
-   * Selects the next question from `pool` (array of objects with a stable
-   * `id` property).
+   * Sorts candidate questions, best first. Done once per round: the scores
+   * don't change while it is being filled, and scoring is the expensive part.
    *
    * @param {Array<{id: string}>} pool - candidate questions.
    * @param {Object} [options]
    * @param {Object} [options.config=QuestionSelectorConfig] - override config (mainly for tests).
-   * @param {function(): number} [options.random=Math.random] - injectable RNG;
-   *   pass a deterministic function (e.g. () => 0) to make selection
-   *   reproducible in tests.
-   * @returns {Object|null} the chosen pool item, or null if pool is empty.
+   * @returns {Array<{id: string}>} a new array.
    */
-  function select(pool, options = {}) {
-    if (!pool || pool.length === 0) return null;
-
+  function rank(pool, options = {}) {
     const config = options.config || QuestionSelectorConfig;
-    const random = options.random || Math.random;
 
     if (!QuestionSelectionStrategy.isValid(config.strategy)) {
       throw new Error('QuestionSelectorConfig.strategy does not conform to QuestionSelectionStrategy');
     }
 
+    return pool
+      .map((question) => ({ question, score: config.strategy.score(question, buildStats(question.id), config) }))
+      .sort((a, b) => b.score - a.score)
+      .map(({ question }) => question);
+  }
+
+  /**
+   * Picks the next question. The caller takes it out of `ranked`.
+   *
+   * @param {Array<{id: string}>} ranked - a non-empty pool from rank().
+   * @param {Object} [options]
+   * @param {Object} [options.config=QuestionSelectorConfig]
+   * @param {function(): number} [options.random=Math.random] - injectable RNG;
+   *   pass a deterministic function (e.g. () => 0) to make selection
+   *   reproducible in tests.
+   * @returns {Object} the chosen pool item.
+   */
+  function pick(ranked, options = {}) {
+    const config = options.config || QuestionSelectorConfig;
+    const random = options.random || Math.random;
+
     // Session diversity: prefer candidates not shown recently, but fall back
     // to the full pool if too few candidates remain (never return nothing).
-    const notRecent = pool.filter((q) => !recentIds.includes(q.id));
-    const candidates = notRecent.length > 0 ? notRecent : pool;
+    const notRecent = ranked.filter((q) => !recentIds.includes(q.id));
+    const candidates = notRecent.length > 0 ? notRecent : ranked;
 
-    const scored = candidates
-      .map((question) => ({ question, score: config.strategy.score(question, buildStats(question.id), config) }))
-      .sort((a, b) => b.score - a.score);
-
-    const topCount = Math.max(1, Math.round(scored.length * config.selection.topCandidateRatio));
-    const topCandidates = scored.slice(0, topCount);
-
-    const pickIndex = Math.floor(random() * topCandidates.length);
-    const picked = topCandidates[Math.min(pickIndex, topCandidates.length - 1)].question;
+    const topCount = Math.max(1, Math.round(candidates.length * config.selection.topCandidateRatio));
+    const pickIndex = Math.floor(random() * topCount);
+    const picked = candidates[Math.min(pickIndex, topCount - 1)];
 
     rememberPick(picked.id, config.selection.recentHistorySize);
     return picked;
   }
 
-  return { select, resetSession };
+  return { rank, pick, resetSession };
 })();
