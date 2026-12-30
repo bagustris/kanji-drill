@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'kanji-drill-v2026-12-29.3';
+const CACHE_VERSION = 'kanji-drill-v2026-12-30.1';
 // Every app on this origin shares CacheStorage: only ever delete our own caches.
 const CACHE_PREFIX = 'kanji-drill-';
 
