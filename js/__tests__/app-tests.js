@@ -114,4 +114,23 @@ const choices = (app, grade, kanji) => app.run(`loadData('kanji', ${grade}).then
   again.run('startRound()');
   assert.equal(again.run('state.isReplay'), false);
   console.log('try-again test passed');
+
+  // Daily plan: new kanji go on with the next grade when one runs out, and the
+  // results don't count as study time.
+  const plan = loadApp();
+  await plan.run(`loadData('kanji', 1).then((items) => {
+    [[1, 80], [2, 160]].forEach(([grade, total]) => ProgressManager.setTotalQuestions('kanji', grade, total));
+    items.slice(0, 78).forEach((e) => ProgressManager.recordAnswer('kanji', 1, e.kanji, true, null, 1000));
+    return startPlanStep('new');
+  })`);
+  assert.deepEqual([...plan.run('[state.grade, state.questions.length, studyStep()]')], [1, 2, 'new']);
+  plan.run(`while (state.screen === 'quiz') {
+    state.questionShownAt = 0;
+    gradeCard('good');
+  }`);
+  assert.equal(plan.run('state.screen'), 'summary');
+  assert.equal(plan.run('studyStep()'), null);
+  await plan.run('continueRound()');
+  assert.deepEqual([...plan.run('[state.screen, state.grade, state.questions.length]')], ['quiz', 2, 5]);
+  console.log('daily plan round test passed');
 })().catch((err) => { console.error(err); process.exitCode = 1; });

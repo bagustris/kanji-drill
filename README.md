@@ -124,7 +124,7 @@ The main concept is "how kanji is read in particular words" and "how to associat
   The summary's main button leads to the next step. The rules are in
   `js/learning/plan/DailyPlan.js`.
 - **Study time** — the card shows today's minutes and the last 7 days. Time counts
-  while a round or a looked-up kanji is on screen, and stops a minute after your
+  while a question, card or looked-up kanji is on screen, and stops a minute after your
   last tap, key or scroll. It starts from the version that added it, and is part
   of the backup.
 - **Daily reminder (毎日のお知らせ)** — adds a daily event to your own calendar, by

@@ -168,7 +168,7 @@ they reuse; `state.mode` stays the real one, because progress is keyed by it).
 
 The きょう card. All three modules are pure; `app.js` feeds them (`planNumbers()`, `startPlanStep()`).
 
-- `studyStep()` names what the time on screen counts for, null for nothing. `updateStudyTimer()` must run
+- `studyStep()` names what the time on screen counts for, null for nothing (home, summary). `updateStudyTimer()` must run
   whenever that changes; `showScreen()` and `visibilitychange` do it. Time is saved there and about once a
   minute, because each save writes the whole progress record (`days`, by local `YYYY-MM-DD`).
 - A plan round is a normal session with `state.planStep` set, and `state.roundLimit` where the round size

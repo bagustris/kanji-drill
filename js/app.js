@@ -244,11 +244,7 @@ el.recommendationBanner.addEventListener('click', () => {
 el.btnQuit.addEventListener('click', () => showScreen('home'));
 el.btnHome.addEventListener('click', () => showScreen('home'));
 el.btnHomeTitle.addEventListener('click', () => showScreen('home'));
-el.btnNextRound.addEventListener('click', () => {
-  const next = state.planStep === null ? null : nextPlanStep();
-  if (next && next.id !== state.planStep) startPlanStep(next.id);
-  else startRound();
-});
+el.btnNextRound.addEventListener('click', () => continueRound());
 el.btnRetry.addEventListener('click', () => replayRound());
 el.quizContinue.addEventListener('click', () => {
   if (state.isLookup) stepLookup(1);
@@ -329,7 +325,7 @@ const SAVE_TIME_EVERY_MS = 60 * 1000;
 
 // Which step the time on screen counts for; null when nothing is being studied.
 function studyStep() {
-  if (document.hidden || state.screen === 'home') return null;
+  if (document.hidden || state.screen !== 'quiz') return null;
   if (state.planStep) return state.planStep;
   return state.isReview && state.mode === 'kanji' ? 'review' : 'other';
 }
@@ -421,6 +417,13 @@ function renderToday() {
 
 el.todaySteps.forEach((btn) => btn.addEventListener('click', () => startPlanStep(btn.dataset.step)));
 
+// つづける on the summary. A plan step is started anew even when it goes on: the
+// grade that new kanji come from may just have run out.
+function continueRound() {
+  if (state.planStep === null) startRound();
+  else return startPlanStep(nextPlanStep()?.id ?? state.planStep);
+}
+
 async function startPlanStep(step) {
   const grades = studiedGrades('kanji');
   const idOf = (mode, entry) => ProgressManager.getQuestionId(mode, entry.sourceGrade, itemText(entry));
@@ -437,7 +440,7 @@ async function startPlanStep(step) {
   } else if (step === 'new') {
     // Learn cards: readings, meaning and the parts the kanji is made of.
     const grade = ProgressManager.getNextNewGrade('kanji');
-    if (grade === null) return;
+    if (grade === null) { showScreen('home'); return; } // every kanji has been seen
     await startSession('kanji', {
       grade, planStep: step, studyMode: 'learn', load: () => loadData('kanji', grade),
       pickPool: (items) => items.filter((entry) => !ProgressManager.isSeen(idOf('kanji', entry))),
