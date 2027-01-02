@@ -8,11 +8,22 @@
 //                                      firstDay, weak, cleared, missDay, goodDays,
 //                                      recall: {seen, recalled, hinted}, gone} },
 //          hooks: { [kanji or word]: learner's own memory story },
-//          history: [isCorrect, ...], (most recent last, capped length)
-//          days: { 'YYYY-MM-DD': { [step]: study time in ms } } }
+//          history: [isCorrect, ...] } (most recent last, capped length)
+// Study time has its own entry, which versions from before it existed can't drop:
+//        { days: { 'YYYY-MM-DD': { [step]: study time in ms } },
+//          resets: { all or [gradeKey]: time of the last restore or reset },
+//          done: ids of the last operations saved from an UNSAVED_PREFIX entry }
+// load() and the backup file give both as one record, with `days` in it.
+//
+// Saving: see "Saving" below. Never write these entries any other way.
 
 const ProgressManager = (() => {
   const STORAGE_KEY = 'kanji-drill-progress';
+  const DAYS_KEY = 'kanji-drill-days';
+  const UNSAVED_PREFIX = 'kanji-drill-unsaved:';
+  const LOG_KEY = 'kanji-drill-recent';
+  const LOG_LIMIT = 200;
+  const DONE_LIMIT = 200;
   const VERSION = 1;
   const HISTORY_LIMIT = 30;
   const DAYS_LIMIT = 366;
@@ -73,24 +84,399 @@ const ProgressManager = (() => {
     };
   }
 
-  // Always parses fresh and returns a mutable object safe to modify — used by
-  // the write paths (recordAnswer/reset) and exported for the same purpose.
-  // Read-only callers should use readSnapshot() instead.
-  function load() {
+  const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+  // Only what would make every reader fail. Anything else is left to the defaults
+  // above, because setting a record aside takes the learner's progress off the screen.
+  const isMap = (value) => !value || (isObject(value) && Object.values(value).every(isObject));
+  const isUsableProgress = ({ questions, grades, days, hooks, history }) => [questions, grades, days].every(isMap)
+    && (!hooks || isObject(hooks)) && (!history || Array.isArray(history));
+  const isUsableDays = ({ days, resets, done }) => isMap(days) && (!resets || isObject(resets)) && (!done || Array.isArray(done));
+
+  // One stored entry: { record }, or { record: null } when there is none, or
+  // { record: null, damaged: text } when it isn't what this app writes. Throws when
+  // storage can't be read, which must never be mistaken for "nothing saved yet".
+  function readEntry(key, isUsable) {
+    const raw = localStorage.getItem(key);
+    if (!raw) return { record: null };
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return emptyProgress();
-      return normalize(JSON.parse(raw));
+      const record = JSON.parse(raw);
+      if (isObject(record) && isUsable(record)) return { record };
     } catch {
-      return emptyProgress();
+      // Not JSON: damaged, like JSON of the wrong kind.
+    }
+    return { record: null, damaged: raw };
+  }
+
+  function addDays(days, more) {
+    Object.entries(more).forEach(([date, steps]) => {
+      days[date] = { ...days[date] };
+      Object.entries(steps).forEach(([step, ms]) => { days[date][step] = (days[date][step] || 0) + ms; });
+    });
+  }
+
+  // What is in storage, as one record. Days inside the progress entry come from a
+  // version that kept them there; commit() moves them, so they are added only once.
+  function readStored() {
+    const main = readEntry(STORAGE_KEY, isUsableProgress);
+    const side = readEntry(DAYS_KEY, isUsableDays);
+    const record = normalize(main.record || {});
+    const oldDays = record.days;
+    record.days = {};
+    addDays(record.days, side.record?.days || {});
+    addDays(record.days, oldDays);
+    record.resets = { ...side.record?.resets };
+    record.done = side.record?.done || [];
+    return { record, log: readLog(record), hasOldDays: Object.keys(oldDays).length > 0, damaged: { [STORAGE_KEY]: main.damaged, [DAYS_KEY]: side.damaged } };
+  }
+
+  // ---- Saving --------------------------------------------------------------
+  // Another tab can write between this tab's read and write, and a write can fail.
+  // So a change is never "read, edit, write" at the call site. It is an operation
+  // (an entry of OPERATIONS with its arguments and time) that change():
+  //   1. applies to the snapshot, so every getter shows it at once;
+  //   2. keeps in `pending` until commit() has applied it to the newest stored
+  //      record and written that. commit() runs under a lock shared by all tabs.
+  // If the write fails, `pending` stays and the next commit() tries again.
+
+  const TAB = Math.random().toString(36).slice(2);
+  let pending = [];
+  let handedOver = {}; // those of `pending` that are also in storage: { [key]: operations }
+  let failing = false;
+  let operationCount = 0;
+  let onUpdate = () => {};
+
+  // The time of the operation being applied, which may be tried again later.
+  let operationTime = null;
+  const now = () => operationTime ?? Date.now();
+
+  // A restore or reset notes its time in `resets`. An operation made before it, in any
+  // tab, is dropped instead of bringing data back. A time still to come means that the
+  // device clock was ahead then, and says nothing.
+  const isSuperseded = ({ resets }, { at, scope }) => [resets.all, resets[scope]]
+    .some((time) => time > at && time <= Date.now());
+
+  function applyOperation(record, { type, args, at }) {
+    operationTime = at;
+    try {
+      OPERATIONS[type](record, args);
+    } finally {
+      operationTime = null;
     }
   }
 
+  function change(type, args, scope = null) {
+    const record = readSnapshot();
+    operationCount += 1;
+    const operation = { type, args, scope, at: Date.now(), id: `${TAB}-${operationCount}` };
+    pending.push(operation);
+    applyInOrder(record, snapshotLog, operation);
+    seenByGrade = null;
+    requestCommit();
+  }
+
+  // Runs `task` while no other tab is saving. Without Web Locks (old browsers, the
+  // Node tests) it runs at once.
+  async function exclusively(task) {
+    const locks = typeof navigator === 'undefined' ? null : navigator.locks;
+    if (!locks) return task();
+    let started = false;
+    try {
+      return await locks.request(STORAGE_KEY, () => { started = true; return task(); });
+    } catch (err) {
+      if (started) throw err;
+      return task(); // locks are blocked here
+    }
+  }
+
+  let commitRequested = false;
+  function requestCommit() {
+    if (commitRequested) return;
+    commitRequested = true;
+    exclusively(() => { commitRequested = false; commit(); });
+  }
+
+  // Operations other tabs left behind when they were closed: { [key]: { operations,
+  // damaged } }. Throws when one can't be read, because then it must stay.
+  function readLeftBehind(record) {
+    const keys = [];
+    for (let i = 0; i < (localStorage.length || 0); i++) keys.push(localStorage.key(i));
+    const left = {};
+    keys.filter((key) => key?.startsWith(UNSAVED_PREFIX) && !(key in handedOver)).forEach((key) => {
+      const text = localStorage.getItem(key);
+      if (text === null) return;
+      let list = null;
+      try {
+        list = JSON.parse(text);
+      } catch {
+        // Damaged, like a list that isn't one.
+      }
+      // One that can't be applied must not stop every later save.
+      const operations = Array.isArray(list) ? list.filter((operation) => canApply(record, operation)) : [];
+      left[key] = { operations, damaged: operations.length === list?.length ? null : text };
+    });
+    return left;
+  }
+
+  function canApply(record, operation) {
+    try {
+      if (!(operation.type in OPERATIONS) || !Number.isFinite(operation.at) || typeof operation.id !== 'string') return false;
+      applyOperation(JSON.parse(JSON.stringify(record)), operation);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  // ---- Late operations -----------------------------------------------------
+  // A tab whose save failed tries again later, when other tabs may have saved newer
+  // answers. Its operation belongs before those. So the last LOG_LIMIT answers are
+  // kept in LOG_KEY, each with what it changed: they are taken back, the late
+  // operation is applied, and they are applied again.
+  //   { mark, since, notes, entries: [{ operation, undo }] }
+  // `mark` ties the log to the progress entry it was written with: an older version
+  // that saves doesn't know the log, which then no longer fits. `since` is the time
+  // from which the log is complete. `notes` has the time of each memory note.
+  // Losing the log loses no progress, only this exactness: see applyUnlogged().
+
+  const emptyLog = (since) => ({ since, notes: {}, entries: [] });
+  const logMark = (record, text) => [record.lastUpdated, text?.length, record.resets.all].join();
+
+  function readLog(record) {
+    const text = localStorage.getItem(STORAGE_KEY);
+    const none = emptyLog(Date.parse(record.lastUpdated) || 0);
+    try {
+      const log = JSON.parse(localStorage.getItem(LOG_KEY));
+      if (log?.mark === logMark(record, text)) return log;
+      return { ...none, notes: isObject(log?.notes) ? log.notes : {} }; // these times stay true
+    } catch {
+      return none;
+    }
+  }
+
+  // Operations of one tab are numbered; the tab's id settles a tie between two.
+  function isBefore(a, b) {
+    if (a.at !== b.at) return a.at < b.at;
+    const [[tabA, countA], [tabB, countB]] = [a.id.split('-'), b.id.split('-')];
+    return tabA === tabB ? Number(countA) < Number(countB) : tabA < tabB;
+  }
+
+  const isAnswer = ({ type }) => type === 'answer' || type === 'learnAnswer';
+  const answeredId = ({ args }) => questionId(args.mode, args.grade, args.text);
+
+  // Applies an answer and logs how to take it back.
+  function applyAnswerLogged(record, log, operation) {
+    const qId = answeredId(operation);
+    const question = record.questions[qId] ? JSON.parse(JSON.stringify(record.questions[qId])) : null;
+    const before = { ...record.grades[operation.scope] };
+    const history = record.history.map(Number).join('');
+    applyOperation(record, operation);
+    const grade = {};
+    Object.entries(record.grades[operation.scope]).forEach(([field, count]) => { grade[field] = count - (before[field] || 0); });
+    log.entries.push({ operation, undo: { question, grade, history } });
+    if (log.entries.length > LOG_LIMIT) log.since = Math.max(log.since, log.entries.shift().operation.at);
+  }
+
+  function takeBack(record, { operation, undo }) {
+    const qId = answeredId(operation);
+    const gone = record.questions[qId]?.gone;
+    if (undo.question) record.questions[qId] = { ...undo.question, ...(gone && { gone }) };
+    else delete record.questions[qId];
+    const total = record.grades[operation.scope];
+    Object.entries(undo.grade).forEach(([field, count]) => { total[field] -= count; });
+    record.history = [...undo.history].map((digit) => digit === '1');
+  }
+
+  function applyInOrder(record, log, operation) {
+    const { type, args, at, scope } = operation;
+    if (isSuperseded(record, operation)) return;
+    if (type === 'hook') {
+      if (log.notes[args.text] > at && log.notes[args.text] <= Date.now()) return;
+      log.notes[args.text] = at;
+    }
+    if (!isAnswer(operation) && type !== 'reset') {
+      applyOperation(record, operation);
+      if (type === 'resetAll') Object.assign(log, emptyLog(at));
+      return;
+    }
+    if (at < log.since && applyUnlogged(record, log, operation)) return;
+
+    // A time still to come was given by a clock that was ahead: not really later.
+    const first = log.entries.findIndex((entry) => isBefore(operation, entry.operation) && entry.operation.at <= Date.now());
+    const later = first < 0 ? [] : log.entries.splice(first);
+    [...later].reverse().forEach((entry) => takeBack(record, entry));
+    if (type === 'reset') {
+      applyOperation(record, operation);
+      log.entries = log.entries.filter((entry) => entry.operation.scope !== scope && entry.operation.scope !== args.gKey);
+    } else {
+      applyAnswerLogged(record, log, operation);
+    }
+    later.forEach((entry) => applyAnswerLogged(record, log, entry.operation));
+  }
+
+  // For an operation from before the log begins, when something newer is stored: the
+  // newer work wins. An old answer is counted but doesn't move the schedule; an old
+  // reset leaves the questions answered since. Returns false when nothing is newer.
+  function applyUnlogged(record, log, operation) {
+    const { type, args, at } = operation;
+    const isNewer = (question) => question?.lastSeen > at && question.lastSeen <= Date.now();
+    if (type === 'reset') {
+      const kept = Object.entries(record.questions).filter(([id, question]) => id.startsWith(`${args.gKey}:`) && isNewer(question));
+      if (kept.length === 0) return false;
+      applyOperation(record, operation);
+      const total = { answered: 0, correct: 0, recallAnswered: 0, recallCorrect: 0 };
+      kept.forEach(([id, question]) => {
+        const { seen = 0, recalled = 0 } = question.recall || {};
+        record.questions[id] = question;
+        total.answered += question.seen - seen;
+        total.correct += question.correct - recalled;
+        total.recallAnswered += seen;
+        total.recallCorrect += recalled;
+      });
+      record.grades[args.gKey] = total;
+    } else {
+      const qId = answeredId(operation);
+      const newer = record.questions[qId];
+      if (!isNewer(newer)) return false;
+      const { history } = record;
+      record.questions[qId] = JSON.parse(JSON.stringify(newer));
+      record.history = [...history];
+      applyOperation(record, operation);
+      const { seen, correct, wrong, confusions, recall } = record.questions[qId];
+      record.questions[qId] = { ...newer, seen, correct, wrong, confusions, ...(recall && { recall }) };
+      record.history = history;
+    }
+    // What the log would restore no longer fits.
+    Object.assign(log, { since: Date.now(), entries: [] });
+    return true;
+  }
+
+  // Writes all entries, or none.
+  function writeEntries(entries) {
+    const old = entries.map(([key]) => localStorage.getItem(key));
+    let written = 0;
+    try {
+      entries.forEach(([key, record]) => { localStorage.setItem(key, JSON.stringify(record)); written += 1; });
+    } catch (err) {
+      for (let i = written - 1; i >= 0; i--) {
+        if (old[i] === null) localStorage.removeItem(entries[i][0]);
+        else localStorage.setItem(entries[i][0], old[i]);
+      }
+      throw err;
+    }
+  }
+
+  const progressEntry = ({ days, resets, done, unread, ...record }) => record;
+  const daysEntry = ({ days, resets, done }) => ({ days, resets, done });
+
+  // Another tab has already saved what this one handed over.
+  function forgetTaken() {
+    Object.entries(handedOver).forEach(([key, operations]) => {
+      if (localStorage.getItem(key) !== null) return;
+      pending = pending.filter((operation) => !operations.includes(operation));
+      delete handedOver[key];
+    });
+  }
+
+  // The newest stored record with everything not saved yet, from closed tabs and this
+  // one. Changes nothing in storage. Throws when storage can't be read.
+  function compose() {
+    const { record, log, hasOldDays, damaged } = readStored();
+    const left = readLeftBehind(record);
+    forgetTaken();
+    const operations = [...Object.values(left).flatMap((entry) => entry.operations), ...pending]
+      .filter(({ id }) => !record.done.includes(id))
+      .sort((a, b) => (isBefore(a, b) ? -1 : 1));
+    operations.forEach((operation) => applyInOrder(record, log, operation));
+    return { record, log, operations, left, hasOldDays, damaged };
+  }
+
+  // Only through exclusively(). Must stay synchronous.
+  function commit() {
+    try {
+      const { record, log, operations, left, hasOldDays, damaged } = compose();
+      const handed = [...Object.values(left).flatMap((entry) => entry.operations), ...Object.values(handedOver).flat()];
+      // Should the browser stop before their entries are removed below, they aren't
+      // counted again.
+      record.done = [...record.done, ...handed.map(({ id }) => id)].slice(-Math.max(DONE_LIMIT, handed.length));
+      const touches = (types) => hasOldDays || operations.some(({ type }) => types(type));
+      const entries = [];
+      if (touches((type) => type !== 'time')) {
+        record.lastUpdated = new Date().toISOString();
+        entries.push([STORAGE_KEY, progressEntry(record)]);
+      }
+      if (handed.length > 0 || touches((type) => ['time', 'reset', 'resetAll'].includes(type))) entries.push([DAYS_KEY, daysEntry(record)]);
+      // A damaged entry is set aside, not lost, before it is replaced.
+      entries.forEach(([key]) => { if (damaged[key]) localStorage.setItem(`${key}.damaged`, damaged[key]); });
+      Object.values(left).forEach((entry) => { if (entry.damaged) localStorage.setItem('kanji-drill-unsaved.damaged', entry.damaged); });
+      if (entries.length > 0) {
+        const text = entries[0][0] === STORAGE_KEY ? JSON.stringify(entries[0][1]) : localStorage.getItem(STORAGE_KEY);
+        try {
+          writeEntries([...entries, [LOG_KEY, { ...log, mark: logMark(record, text) }]]);
+        } catch {
+          // The log is the first to go when there is little room. Emptied, not removed:
+          // when nothing at all can be written, this fails too and the log stays. If it
+          // doesn't help, the log still fits what is stored, so it comes back.
+          const old = localStorage.getItem(LOG_KEY);
+          localStorage.setItem(LOG_KEY, '');
+          try {
+            writeEntries(entries);
+          } catch (err) {
+            if (old !== null) localStorage.setItem(LOG_KEY, old);
+            throw err;
+          }
+        }
+      }
+
+      [...Object.keys(left), ...Object.keys(handedOver)].forEach((key) => localStorage.removeItem(key));
+      pending = [];
+      handedOver = {};
+      snapshot = record;
+      snapshotLog = log;
+      seenByGrade = null;
+      const news = failing || Object.keys(left).length > 0;
+      failing = false;
+      if (news) onUpdate();
+    } catch {
+      // Storage is full or blocked. Everything stays in `pending`.
+      const news = !failing && pending.length > 0;
+      failing = failing || pending.length > 0;
+      if (news) onUpdate();
+    }
+  }
+
+  // A page being closed may not get the lock in time. What is still pending goes to
+  // a new entry, which needs no lock; the next commit(), here or in any other tab,
+  // takes it from there. An entry never changes, because another tab may have read it
+  // and be about to remove it. Returns false when closing now would lose something.
+  function handOver() {
+    if (pending.length === 0) return true;
+    try {
+      forgetTaken();
+      const held = Object.values(handedOver).flat();
+      const operations = pending.filter((operation) => !held.includes(operation));
+      if (operations.length === 0) return true;
+      const key = UNSAVED_PREFIX + operations[0].id;
+      localStorage.setItem(key, JSON.stringify(operations));
+      handedOver[key] = operations;
+      return true;
+    } catch {
+      return false; // full or blocked
+    }
+  }
+
+  // Everything known now, saved or not, as a copy that is safe to change.
+  function load() {
+    const { resets, done, unread, ...record } = readSnapshot();
+    return JSON.parse(JSON.stringify(record));
+  }
+
   let snapshot = null;
+  let snapshotLog = null;
   let seenByGrade = null;
 
-  // Read-only view of stored progress, parsed once and kept until something is
-  // written.
+  // Read-only view of progress, saved or still pending, parsed once and kept until
+  // another tab writes.
   //
   // Why this exists: every getter below used to re-parse the entire blob, and
   // QuestionSelector asks for stats once per candidate per question. That's
@@ -99,13 +485,21 @@ const ProgressManager = (() => {
   // parsing, not the scoring, was the whole cost.
   //
   // Comparing the raw string on every call isn't cheap either once it reaches
-  // a megabyte, so storage isn't touched at all: every write in this file calls
-  // forgetSnapshot(), and so does a write from another tab (`storage` event).
+  // a megabyte, so storage isn't touched at all: change() and commit() keep the
+  // snapshot up to date, and a write from another tab (`storage` event) drops it.
   //
-  // The returned object is SHARED and must never be mutated. Every getter
+  // The returned object is SHARED. Only change() may alter it. Every getter
   // below hands back a copy (`{...stat}`, `.slice()`, or a derived number).
   function readSnapshot() {
-    if (!snapshot) snapshot = load();
+    if (!snapshot) {
+      try {
+        ({ record: snapshot, log: snapshotLog } = compose());
+      } catch {
+        snapshot = { ...emptyProgress(), resets: {}, done: [], unread: true };
+        snapshotLog = emptyLog(0);
+        pending.forEach((operation) => applyInOrder(snapshot, snapshotLog, operation));
+      }
+    }
     return snapshot;
   }
 
@@ -116,17 +510,11 @@ const ProgressManager = (() => {
 
   // Not there in the Node tests, which load this file on its own.
   if (typeof addEventListener === 'function') {
-    addEventListener('storage', (e) => { if (e.key === null || e.key === STORAGE_KEY) forgetSnapshot(); });
-  }
-
-  function save(progress) {
-    try {
-      progress.lastUpdated = new Date().toISOString();
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(progress));
-    } catch {
-      // localStorage unavailable (private mode, quota, etc.) — fail silently
-    }
-    forgetSnapshot();
+    addEventListener('storage', (e) => {
+      if (e.key !== null && e.key !== STORAGE_KEY && e.key !== DAYS_KEY) return;
+      forgetSnapshot();
+      onUpdate();
+    });
   }
 
   // Shared by recordAnswer and recordLearnAnswer: bumps the seen/correct/wrong
@@ -141,7 +529,7 @@ const ProgressManager = (() => {
     if (qStat.seen === 0) qStat.firstDay = today;
     qStat.seen += 1;
     if (hinted) {
-      qStat.lastSeen = Date.now();
+      qStat.lastSeen = now();
       qStat.weak = wasWeak || (!qStat.cleared && meetsLeechRule(qStat));
       return;
     }
@@ -154,14 +542,14 @@ const ProgressManager = (() => {
         qStat.confusions[selectedReading] = (qStat.confusions[selectedReading] || 0) + 1;
       }
     }
-    qStat.lastSeen = Date.now();
+    qStat.lastSeen = now();
     qStat.lastCorrect = isCorrect;
     updateWeak(qStat, wasWeak, isCorrect, today);
   }
 
   // Calendar day in the learner's own time zone.
   function dayKey() {
-    return new Date().toDateString();
+    return new Date(now()).toDateString();
   }
 
   // A weak spot (にがて / leech) starts when a question has been seen often
@@ -202,7 +590,7 @@ const ProgressManager = (() => {
   // Reviews are due by calendar day (local time), not to the minute: a word
   // learned at 20:00 with a 1-day interval is due the whole next day. Progress
   // saved before scheduling existed has no dueAt and is due now.
-  function isDue(stats, endOfToday = new Date().setHours(24, 0, 0, 0)) {
+  function isDue(stats, endOfToday = new Date(now()).setHours(24, 0, 0, 0)) {
     return stats.seen > 0 && (stats.dueAt || 0) < endOfToday;
   }
 
@@ -212,7 +600,7 @@ const ProgressManager = (() => {
   function scheduleBefore(qStat) {
     const interval = typeof qStat.interval === 'number' ? qStat.interval : 0;
     if (interval <= 0 || isDue(qStat)) return { interval };
-    return { interval, earlyDays: Math.max(0, (Date.now() - qStat.lastSeen) / MS_PER_DAY) };
+    return { interval, earlyDays: Math.max(0, (now() - qStat.lastSeen) / MS_PER_DAY) };
   }
 
   // Stamps the scheduler's chosen interval and the due date it implies. An early
@@ -263,8 +651,11 @@ const ProgressManager = (() => {
   // ReviewScheduler's decision about how much to grow the interval — a
   // correct-but-slow answer is treated as weaker evidence than a fluent one.
   function recordAnswer(mode, grade, text, isCorrect, selectedReading, latencyMs) {
-    const progress = load();
+    change('answer', { mode, grade, text, isCorrect, selectedReading, latencyMs }, gradeKey(mode, grade));
+    return getQuestionStats(questionId(mode, grade, text));
+  }
 
+  function applyAnswer(progress, { mode, grade, text, isCorrect, selectedReading, latencyMs }) {
     const qId = questionId(mode, grade, text);
     const qStat = progress.questions[qId] || { seen: 0, correct: 0, wrong: 0, lastSeen: null, lastCorrect: null, confusions: {} };
 
@@ -286,9 +677,6 @@ const ProgressManager = (() => {
 
     progress.questions[qId] = qStat;
     bumpGradeAndHistory(progress, mode, grade, isCorrect);
-
-    save(progress);
-    return qStat;
   }
 
   // Learn mode's counterpart to recordAnswer: instead of an MCQ right/wrong
@@ -305,8 +693,11 @@ const ProgressManager = (() => {
   // self-reported recall and picking from four choices are not one accuracy.
   // `hinted`: passed, but only after opening a hint. Not counted as recalled.
   function recordLearnAnswer(mode, grade, text, quality, { recall = false, hinted = false } = {}) {
-    const progress = load();
+    change('learnAnswer', { mode, grade, text, quality, recall, hinted }, gradeKey(mode, grade));
+    return getQuestionStats(questionId(mode, grade, text));
+  }
 
+  function applyLearnAnswer(progress, { mode, grade, text, quality, recall, hinted }) {
     const qId = questionId(mode, grade, text);
     const qStat = progress.questions[qId] || { seen: 0, correct: 0, wrong: 0, lastSeen: null, lastCorrect: null, confusions: {} };
 
@@ -332,9 +723,6 @@ const ProgressManager = (() => {
       bumpGradeAndHistory(progress, mode, grade, isCorrect);
     }
     progress.questions[qId] = qStat;
-
-    save(progress);
-    return qStat;
   }
 
   // The learner's own memory story for a kanji or word, shared by every mode.
@@ -344,49 +732,61 @@ const ProgressManager = (() => {
   }
 
   function setHook(text, value) {
-    const progress = load();
-    if (value.trim()) progress.hooks[text] = value;
-    else delete progress.hooks[text];
-    save(progress);
+    change('hook', { text, value });
   }
 
   function reset(mode, grade) {
-    const progress = load();
-    const gKey = gradeKey(mode, grade);
-    delete progress.grades[gKey];
-    const prefix = `${gKey}:`;
-    Object.keys(progress.questions).forEach((id) => {
-      if (id.startsWith(prefix)) delete progress.questions[id];
-    });
-    save(progress);
+    change('reset', { gKey: gradeKey(mode, grade) }, gradeKey(mode, grade));
   }
 
   function resetAll() {
-    try {
-      localStorage.removeItem(STORAGE_KEY);
-    } catch {
-      // localStorage unavailable — nothing to clear
-    }
-    forgetSnapshot();
+    change('resetAll', {});
+  }
+
+  function applyReset(progress, { gKey }) {
+    delete progress.grades[gKey];
+    Object.keys(progress.questions).forEach((qId) => {
+      if (qId.startsWith(`${gKey}:`)) delete progress.questions[qId];
+    });
+    progress.resets[gKey] = now();
   }
 
   // Words and sentences are sometimes removed from the data. Their history is
   // kept but marked `gone`, so they stop counting as a weak spot, as due or as
   // progress: no round can ask them. `texts` is everything the grade has now.
   function markRemoved(mode, grade, texts) {
-    const prefix = `${gradeKey(mode, grade)}:`;
+    const gKey = gradeKey(mode, grade);
     const inData = new Set(texts);
-    const changed = Object.keys(readSnapshot().questions).filter((id) => id.startsWith(prefix)
-      && inData.has(id.slice(prefix.length)) === Boolean(readSnapshot().questions[id].gone));
+    const { questions } = readSnapshot();
+    const changed = Object.keys(questions).filter((id) => id.startsWith(`${gKey}:`)
+      && inData.has(id.slice(gKey.length + 1)) === Boolean(questions[id].gone));
     if (changed.length === 0) return;
-    const progress = load();
-    changed.forEach((id) => {
-      const qStat = progress.questions[id];
-      if (qStat.gone) delete qStat.gone;
-      else qStat.gone = true;
-    });
-    save(progress);
+    change('gone', { ids: Object.fromEntries(changed.map((id) => [id, !questions[id].gone])) }, gKey);
   }
+
+  const OPERATIONS = {
+    answer: applyAnswer,
+    learnAnswer: applyLearnAnswer,
+    hook(progress, { text, value }) {
+      if (value.trim()) progress.hooks[text] = value;
+      else delete progress.hooks[text];
+    },
+    gone(progress, { ids }) {
+      Object.entries(ids).forEach(([id, gone]) => {
+        if (!progress.questions[id]) return;
+        if (gone) progress.questions[id].gone = true;
+        else delete progress.questions[id].gone;
+      });
+    },
+    reset: applyReset,
+    resetAll(progress) {
+      Object.assign(progress, emptyProgress(), { resets: { all: now() } });
+    },
+    time(progress, { date, times }) {
+      addDays(progress.days, { [date]: times });
+      Object.keys(progress.days).sort().slice(0, -DAYS_LIMIT).forEach((old) => delete progress.days[old]);
+    },
+  };
 
   // 'new' -> never seen, 'learning' -> shaky, 'familiar' -> decent, 'mastered' -> solid
   function mastery(stat) {
@@ -525,15 +925,8 @@ const ProgressManager = (() => {
 
   // `times`: { [step]: ms } (StudyTimer.take()).
   function addStudyTime(times) {
-    const added = Object.entries(times).filter(([, ms]) => ms > 0);
-    if (added.length === 0) return;
-    const progress = load();
-    const key = studyDayKey();
-    const day = progress.days[key] || {};
-    added.forEach(([step, ms]) => { day[step] = (day[step] || 0) + Math.round(ms); });
-    progress.days[key] = day;
-    Object.keys(progress.days).sort().slice(0, -DAYS_LIMIT).forEach((old) => delete progress.days[old]);
-    save(progress);
+    const added = Object.entries(times).filter(([, ms]) => ms > 0).map(([step, ms]) => [step, Math.round(ms)]);
+    if (added.length > 0) change('time', { date: studyDayKey(), times: Object.fromEntries(added) });
   }
 
   // The last `count` days, oldest first and today last:
@@ -728,6 +1121,14 @@ const ProgressManager = (() => {
   const shapeOf = (shape) => (value) => Backup.isRecord(value)
     && Object.entries(shape).every(([field, test]) => test(value[field]));
 
+  // A real date, so not 2027-02-31. Steps this version doesn't know are fine: they
+  // are kept and count towards the day's total.
+  const isDate = (text) => {
+    const parts = /^(\d{4})-(\d\d)-(\d\d)$/.exec(text);
+    return Boolean(parts) && studyDayKey(new Date(Number(parts[1]), parts[2] - 1, Number(parts[3]))) === text;
+  };
+  const isDays = (value) => mapOf(mapOf(isCount))(value) && Object.keys(value).every(isDate);
+
   const isValidRecord = shapeOf({
     version: optional((version) => version === VERSION),
     grades: optional(mapOf(shapeOf({
@@ -743,25 +1144,64 @@ const ProgressManager = (() => {
     })),
     hooks: optional(mapOf(isString)),
     history: optional(listOf(isBoolean)),
-    days: optional(mapOf(mapOf(isCount))),
+    days: optional(isDays),
   });
 
   const backup = {
     key: STORAGE_KEY,
-    read: load,
+    // Read again, because another tab may have saved a moment ago, or left changes when
+    // it was closed. Best through exclusively(), so that no tab is halfway. Throws rather than
+    // giving out a record without the part that can't be read.
+    read() {
+      const [known, knownLog] = [snapshot, snapshotLog];
+      forgetSnapshot();
+      if (readSnapshot().unread) {
+        if (!known || known.unread) throw new Error('保存した記録を読めません — The saved progress can\'t be read');
+        [snapshot, snapshotLog] = [known, knownLog];
+      }
+      return load();
+    },
     isValid: isValidRecord,
     count: (record) => Object.values(record.questions).filter((stats) => stats.seen > 0).length,
+    // Only through exclusively(), so that no tab is halfway through saving.
     write(record) {
-      const undo = Backup.replaceRecord(STORAGE_KEY, record);
+      const { days, ...progress } = normalize(record);
+      const undoProgress = Backup.replaceRecord(STORAGE_KEY, progress);
+      let undoDays;
+      try {
+        undoDays = Backup.replaceRecord(DAYS_KEY, { days, resets: { all: Date.now() } });
+      } catch (err) {
+        undoProgress();
+        throw err;
+      }
+      const before = { pending, handedOver, failing };
+      pending = [];
+      handedOver = {};
+      failing = false;
       forgetSnapshot();
-      return () => { undo(); forgetSnapshot(); };
+      return () => { undoDays(); undoProgress(); ({ pending, handedOver, failing } = before); forgetSnapshot(); };
     },
   };
 
+  // Takes over what closed tabs left behind, and days from an older version. Again
+  // when the page returns from the back/forward cache, where it hears of no changes.
+  function start(listener) {
+    onUpdate = listener;
+    if (typeof addEventListener === 'function') {
+      addEventListener('pageshow', (e) => { if (e.persisted) { forgetSnapshot(); requestCommit(); } });
+    }
+    requestCommit();
+  }
+
   return {
     load,
-    save,
     backup,
+    start,
+    exclusively,
+    handOver,
+    retry: requestCommit,
+    isUnsaved: () => failing,
+    isUnreadable: () => Boolean(readSnapshot().unread),
     recordAnswer,
     recordLearnAnswer,
     reset,

@@ -30,10 +30,12 @@ node js/learning/recall/__tests__/run-tests.js
 node js/learning/plan/__tests__/run-tests.js
 node js/__tests__/progress-tests.js
 node js/__tests__/backup-tests.js
+node js/__tests__/saving-tests.js
 node js/__tests__/app-tests.js
 ```
 
-Those are the only test suites in the repo. `ReviewScheduler`,
+`node js/__tests__/two-tabs-test.js` checks saving in two real pages and needs Playwright. `.github/workflows/tests.yml`
+runs all of them on pull requests. Those are the only test suites in the repo. `ReviewScheduler`,
 `SpacedRepetitionStrategy`, `ProgressManager` and the recall modules are covered; `QuestionSelector` itself (the
 orchestration/randomness layer) still has no automated tests.
 
@@ -86,9 +88,15 @@ uses for the backup file. A new or changed field must be added to `isValidRecord
 in the same file, optional, so that older backups still load.
 
 Inside `ProgressManager`, read-only getters use `readSnapshot()` (parsed once,
-until `forgetSnapshot()`, which everything that writes the record must call) and
-write paths use `load()` (always fresh). That split is load-bearing
-for performance, not cosmetic — see README "Progress tracking". The snapshot
+until another tab writes). That is load-bearing
+for performance, not cosmetic — see README "Progress tracking".
+
+Every write is an operation: add it to `OPERATIONS` and call `change(type, args, scope)`. Never read, edit and write
+the record directly: another tab may write in between. An operation may be applied twice (to the snapshot, then to the
+newest stored record), taken back and applied again when an older one arrives late (`applyInOrder()`), and much later than it was made, so it must depend only on the record, its arguments and `now()`,
+never on `Date.now()`, and its arguments must survive JSON. `commit()` and `backup.write()` run only through
+`exclusively()` and must stay synchronous. Study time is in `kanji-drill-days`, because older versions drop fields they
+don't know; put any new field that must survive an old tab there too. The snapshot
 is shared: **never return a piece of it uncopied**, and note that a spread is
 shallow (`getQuestionStats` copies `latencies`/`confusions` explicitly).
 
@@ -297,7 +305,10 @@ tracking" / data section before assuming a reading is wrong.
 
 - `kanji-drill-progress` — per-question stats, per-grade totals, answer
   history, per-question confusion counts (used by both engines above).
-- `<key>.before-restore` — the record the last restored backup replaced.
+- `kanji-drill-days` — study time by day, and the times of the last restore and resets.
+- `kanji-drill-recent` — the last 200 answers with what each changed, to put a late save in its place. May be lost.
+- `kanji-drill-unsaved:<id>` — changes a closing tab couldn't save; taken over by the next save.
+- `<key>.before-restore` — the record the last restored backup replaced. `<key>.damaged` — one that couldn't be parsed.
 - `kanji-drill-settings` — `showMeaning`, `roundSize`, `playAudio`,
   `autoAdvance`, `showExamples`, `strokeAnimation`, `studyMode`
   (`quiz`, `learn` or `recall`), and others (see `DEFAULTS`).

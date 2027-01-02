@@ -13,6 +13,22 @@ The version shown in the app's Settings → About panel is read from the latest
 entry below (see `loadAppVersion()` in `js/app.js`), so this file is the single
 source of truth for the app version.
 
+## [Unreleased]
+
+### Added
+- A bar at the top when answers can't be saved (storage full or blocked), with a
+  button to save a backup, and one on the home screen when a new version is ready.
+
+### Fixed
+- Progress is no longer lost when the app is open in several tabs, when one of them
+  still runs an older version, or when a backup is restored meanwhile.
+- When storage is full or can't be read, answers stay for the session and are saved
+  as soon as that works again. Saved progress is never replaced by an empty record.
+- A save that is tried again late no longer undoes newer answers, notes or a newer
+  start after a reset in another tab.
+- A backup holds what a closed tab left unsaved, and nothing twice.
+- A backup with a date that doesn't exist is refused.
+
 ## [2027-01-02.3]
 
 ### Added

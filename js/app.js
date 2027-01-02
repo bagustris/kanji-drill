@@ -85,6 +85,11 @@ const el = {
   btnRetry: document.getElementById('btn-retry'),
   summaryGradeDone: document.getElementById('summary-grade-done'),
   summaryPlanDone: document.getElementById('summary-plan-done'),
+  notice: document.getElementById('notice'),
+  noticeText: document.getElementById('notice-text'),
+  btnNoticeBackup: document.getElementById('btn-notice-backup'),
+  btnNoticeRetry: document.getElementById('btn-notice-retry'),
+  btnNoticeReload: document.getElementById('btn-notice-reload'),
   todayMinutes: document.getElementById('today-minutes'),
   todayGoal: document.getElementById('today-goal'),
   todayNote: document.getElementById('today-note'),
@@ -286,6 +291,9 @@ function registerTotalQuestionCounts() {
 // again when the learner comes back to it.
 document.addEventListener('visibilitychange', () => {
   updateStudyTimer();
+  // A phone may close a hidden app without another event.
+  if (document.hidden) ProgressManager.handOver();
+  else if (ProgressManager.isUnsaved()) ProgressManager.retry();
   if (!document.hidden && state.screen === 'home') renderDashboard();
 });
 
@@ -347,7 +355,7 @@ function updateStudyTimer() {
   studyTimer.input(performance.now());
   if (studyTimer.pendingMs() >= SAVE_TIME_EVERY_MS) ProgressManager.addStudyTime(studyTimer.take(performance.now()));
 }, { capture: true, passive: true }));
-window.addEventListener('pagehide', updateStudyTimer);
+window.addEventListener('pagehide', () => { updateStudyTimer(); ProgressManager.handOver(); });
 
 function planNumbers() {
   const [{ steps }] = ProgressManager.getStudyDays(1);
@@ -823,9 +831,15 @@ function initBackup() {
   const stores = [ProgressManager.backup, SettingsManager.backup];
   const say = (text) => { el.backupHint.textContent = text; el.backupHint.classList.remove('hidden'); };
 
-  el.btnBackupSave.addEventListener('click', () => {
-    saveFile(Backup.create(stores), 'application/json', Backup.fileName());
-  });
+  const saveBackup = async () => {
+    try {
+      saveFile(await ProgressManager.exclusively(() => Backup.create(stores)), 'application/json', Backup.fileName());
+    } catch (err) {
+      say(err.message);
+    }
+  };
+  el.btnBackupSave.addEventListener('click', saveBackup);
+  el.btnNoticeBackup.addEventListener('click', saveBackup);
 
   el.btnBackupRestore.addEventListener('click', () => {
     el.backupHint.classList.add('hidden'); // what it says is about the last file
@@ -836,21 +850,52 @@ function initBackup() {
   el.backupFile.addEventListener('change', async () => {
     const [file] = el.backupFile.files;
     if (!file) return;
+    const { key, read, count } = ProgressManager.backup;
     let data;
+    let current;
     try {
       data = Backup.parse(await file.text(), stores);
+      current = count(read());
     } catch (err) {
       say(err.message);
       return;
     }
-    const { key, read, count } = ProgressManager.backup;
-    const [held, current] = [count(data[key]), count(read())];
+    const held = count(data[key]);
     if (!confirm(`このファイルの記録は${held}問です。いまの記録${current}問と設定を置きかえますか？\n`
       + `This file holds ${held} items. Replace the ${current} on this device, and the settings?`)) return;
-    if (Backup.restore(data, stores)) location.reload();
+    if (await ProgressManager.exclusively(() => Backup.restore(data, stores))) location.reload();
     else say('空き容量が足りません。記録は元のままです — Not enough storage. Nothing was changed');
   });
 }
+
+// The bar at the top: answers that could not be saved, on every screen, or else a
+// new version that only needs a reload, on the home screen. Reloading matters when
+// several tabs are open: an old one doesn't know how the new one saves.
+let updateWaiting = false;
+
+function renderNotice() {
+  const unsaved = ProgressManager.isUnsaved();
+  // A backup would then lack everything saved before, so none is offered.
+  const unreadable = unsaved && ProgressManager.isUnreadable();
+  el.notice.classList.toggle('hidden', !unsaved && !(updateWaiting && state.screen === 'home'));
+  el.notice.classList.toggle('warning', unsaved);
+  const english = document.createElement('span');
+  english.textContent = unreadable ? 'Saved progress can\'t be read, so nothing is saved now. Keep this page open and try again.'
+    : unsaved
+    ? 'Not saved: storage is full or blocked. Keep this page open and save a backup.'
+    : 'A new version is ready.';
+  el.noticeText.replaceChildren(unreadable ? '記録を読めないので、保存もできません。このページを閉じないで、もう一度ためしてください'
+    : unsaved
+    ? '記録を保存できません。このページを閉じないで、バックアップを保存してください'
+    : '新しいバージョンがあります', english);
+  el.btnNoticeBackup.classList.toggle('hidden', !unsaved || unreadable);
+  el.btnNoticeRetry.classList.toggle('hidden', !unsaved);
+  el.btnNoticeReload.classList.toggle('hidden', unsaved);
+}
+
+el.btnNoticeRetry.addEventListener('click', () => ProgressManager.retry());
+el.btnNoticeReload.addEventListener('click', () => location.reload());
+window.addEventListener('beforeunload', (e) => { if (!ProgressManager.handOver()) e.preventDefault(); });
 
 // Manual "check for updates". The service worker serves the cache first and
 // refreshes it in the background, so a new release normally shows up only on
@@ -871,7 +916,12 @@ function initUpdateButton() {
   // update. (The first-ever install also fires it, but then the page is current.)
   let staleBehindWorker = false;
   const hadController = !!navigator.serviceWorker.controller;
-  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController) staleBehindWorker = true; });
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController) return;
+    staleBehindWorker = true;
+    updateWaiting = true;
+    renderNotice();
+  });
 
   el.updateButton.addEventListener('click', async () => {
     el.updateButton.disabled = true;
@@ -926,6 +976,11 @@ loadAppVersion();
 registerTotalQuestionCounts();
 ProgressView.init();
 renderDashboard();
+// Saved by another tab, or saving started or stopped failing.
+ProgressManager.start(() => {
+  renderNotice();
+  if (state.screen === 'home') renderDashboard();
+});
 
 el.gradeProgressList.addEventListener('click', (e) => {
   const btn = e.target.closest('.grade-row-reset');
@@ -970,6 +1025,7 @@ function showScreen(name) {
   });
   updateStudyTimer();
   if (name === 'home') renderToday();
+  renderNotice();
   syncHistory();
 }
 

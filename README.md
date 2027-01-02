@@ -334,7 +334,7 @@ Your answer history is saved automatically after every question, entirely in
 your browser — there's no backend or account, so it works the same on
 GitHub Pages as it does locally.
 
-- Everything is stored under a single `localStorage` key:
+- Answers are stored under the `localStorage` key
   **`kanji-drill-progress`**. It holds per-question stats (times seen,
   correct/wrong, last seen, which wrong readings you've actually picked
   before, the current review interval and due date, a rolling window of
@@ -346,13 +346,37 @@ GitHub Pages as it does locally.
   distractors (see "Adaptive Distractor Generation" below).
 - All reads/writes go through the `ProgressManager` module
   (`js/progress.js`) — no other file touches `localStorage` directly.
-- Read-only getters go through a memoized snapshot (`readSnapshot()`), while
-  the write paths (`recordAnswer`/`reset`) always parse fresh via `load()`.
+- Study time has its own key, `kanji-drill-days`. A tab still running a version
+  from before study time existed rewrites the progress record without fields it
+  doesn't know, which used to erase all of it. Days found in the progress record
+  are moved over once. The backup file still holds both as one record.
+- **Saving** is safe with several tabs open. A change is an operation
+  (`OPERATIONS`) that shows at once and waits in `pending`; `commit()` applies it
+  to the newest stored record under a lock shared by all tabs (Web Locks). It is
+  dropped only if that grade or everything was reset or restored after it was made.
+- **A save that is tried again late** must not undo newer answers from other tabs.
+  `kanji-drill-recent` keeps the last 200 answers with what each one changed: those
+  newer than the late change are taken back, it is applied, and they are applied
+  again, so the result is the same as if all came from one tab. If the log is gone
+  (no room, or an older version saved meanwhile), the newer work wins: a late answer
+  is counted without moving the schedule, and a late reset keeps items answered
+  since, with their earlier counts.
+- A closing tab leaves what it couldn't save under `kanji-drill-unsaved:<id>`, and
+  the next save in any tab takes it over. An open tab from before this existed takes
+  no lock, so close old tabs after an update; the app now offers a reload.
+- **When storage is full or blocked**, answers of the session stay in memory, a bar
+  at the top says so and offers a backup, which includes them, and each later answer
+  tries to save again. If the saved record could never be read in that tab, no
+  backup is offered: it would lack everything saved before, and restoring it would
+  replace that. Those answers are lost when the tab is closed before storage works
+  again, and the bar asks to keep it open. A record that can't be read is never replaced; one that is
+  damaged is kept under `<key>.damaged` first.
+- Read-only getters go through a memoized snapshot (`readSnapshot()`).
   This isn't a micro-optimization: `QuestionSelector` asks for stats once per
   candidate per question, and re-parsing the whole blob each time made a
   cumulative round over grades 1-9 (2,136 candidates × 10 questions against a
   ~250KB blob) take **~34 seconds**. Memoizing the parse brought the same
-  round to ~230ms. The snapshot is kept until this tab saves something or a
+  round to ~230ms. The snapshot follows this tab's own changes and is kept until a
   `storage` event reports a write from another tab; it isn't compared with
   storage on every read, because reading a string of a megabyte for every
   candidate took seconds too.
@@ -368,7 +392,8 @@ GitHub Pages as it does locally.
   site and run:
 
   ```js
-  localStorage.removeItem('kanji-drill-progress')
+  localStorage.removeItem('kanji-drill-progress');
+  localStorage.removeItem('kanji-drill-days');
   ```
 
   (or clear all site data for this domain from your browser settings). The
@@ -990,6 +1015,8 @@ node js/learning/review/__tests__/run-tests.js
 node js/learning/recall/__tests__/run-tests.js
 node js/__tests__/progress-tests.js
 node js/__tests__/backup-tests.js
+node js/__tests__/saving-tests.js
+node js/__tests__/two-tabs-test.js   # real pages; needs Playwright with Chromium
 node js/__tests__/app-tests.js
 ```
 
