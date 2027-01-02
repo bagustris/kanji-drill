@@ -745,10 +745,10 @@ const ProgressManager = (() => {
     return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
   }
 
-  // `times`: { [step]: ms } (StudyTimer.take()).
-  function addStudyTime(times) {
+  // `times`: { [step]: ms }, studied on the day of `at` (StudyTimer.take()).
+  function addStudyTime(times, at = Date.now()) {
     const added = Object.entries(times).filter(([, ms]) => ms > 0).map(([step, ms]) => [step, Math.round(ms)]);
-    if (added.length > 0) change('time', { date: studyDayKey(), times: Object.fromEntries(added) });
+    if (added.length > 0) change('time', { date: studyDayKey(new Date(at)), times: Object.fromEntries(added) });
   }
 
   // The last `count` days, oldest first and today last:

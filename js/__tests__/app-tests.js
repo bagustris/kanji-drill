@@ -21,11 +21,15 @@ const element = () => new Proxy(function () {}, {
   apply: () => element(),
 });
 
-function loadApp(missing = []) {
+// `grades`: grade buttons, for what looks at the studied grades. `clock`: replaces Date.
+function loadApp(missing = [], { grades = [], clock = Date } = {}) {
   const byId = {};
   const stored = {};
+  const buttons = grades.map((grade) => Object.assign(element(), { dataset: { grade: String(grade) } }));
+  const timers = [];
   const context = vm.createContext({
-    console, setTimeout, clearTimeout, performance, navigator: {}, history: { state: null, pushState: () => {}, back: () => {} },
+    console, clearTimeout, Date: clock,
+    setTimeout: (task, ms) => { const timer = setTimeout(task, ms); timer.unref(); timers.push({ task, ms }); return timer; }, performance, navigator: {}, history: { state: null, pushState: () => {}, back: () => {} },
     location: { protocol: 'http:' }, matchMedia: () => ({ matches: false }), addEventListener: () => {},
     localStorage: {
       getItem: (key) => stored[key] ?? null, setItem: (key, value) => { stored[key] = value; }, removeItem: (key) => { delete stored[key]; },
@@ -33,14 +37,14 @@ function loadApp(missing = []) {
     document: {
       addEventListener: () => {},
       getElementById: (id) => (byId[id] ||= element()),
-      querySelector: element, querySelectorAll: () => [], createElement: element,
+      querySelector: element, querySelectorAll: (selector) => (selector === '.grade-btn' ? buttons : []), createElement: element,
     },
     fetch: async (url) => ({ ok: !missing.includes(url), json: async () => JSON.parse(read(url)), text: async () => read(url) }),
   });
   context.window = context;
   const scripts = [...read('index.html').matchAll(/<script src="([^"]+)"/g)].map((match) => match[1]);
   vm.runInContext(scripts.map(read).join('\n'), context);
-  return { byId, run: (code) => vm.runInContext(code, context) };
+  return { byId, timers, run: (code) => vm.runInContext(code, context) };
 }
 
 const KATAKANA = /[ァ-ヶ]/;
@@ -148,4 +152,86 @@ const choices = (app, grade, kanji) => app.run(`loadData('kanji', ${grade}).then
   await loading;
   assert.equal(plan.run('state.screen'), 'home');
   console.log('daily plan round test passed');
+
+  // Time of day under control.
+  let now = new Date(2027, 0, 2, 12).getTime();
+  class Clock extends Date {
+    constructor(...args) { super(...(args.length ? args : [now])); }
+    static now() { return now; }
+  }
+  const all = { grades: [1, 2, 3, 4, 5, 6, 7, 8, 9], clock: Clock };
+
+  // Reading: these grade 7 kanji are in no word of any grade. It says so once and
+  // the plan goes on, until more kanji are known.
+  const rare = loadApp([], all);
+  const know = (app, grade, text) => app.run(`[...'${text}'].forEach((kanji) => ProgressManager.recordAnswer('kanji', ${grade}, kanji, true, null, 1000))`);
+  know(rare, 7, '与且丘丙串');
+  assert.equal(rare.run('nextPlanStep().id'), 'read');
+  await rare.run("startPlanStep('read')");
+  assert.deepEqual([rare.run('state.screen'), rare.run('nextPlanStep()')], ['home', null]);
+  assert.match(rare.byId['today-note'].textContent, /no words with your kanji yet/);
+  know(rare, 1, '花');
+  assert.equal(rare.run('nextPlanStep().id'), 'read');
+  await rare.run("startPlanStep('read')");
+  assert.ok(rare.run("state.screen === 'quiz' && state.questions.length > 0"));
+
+  // 糸 is in no word of its own grade, but in one of another grade.
+  const elsewhere = loadApp([], all);
+  know(elsewhere, 1, '糸');
+  await elsewhere.run("startPlanStep('read')");
+  const words = () => elsewhere.run("state.questions.map((q) => q.entry ? q.entry.word : q.text).join()");
+  assert.ok(elsewhere.run("state.screen === 'quiz'") && words().split(',').every((word) => word.includes('糸')), words());
+  console.log('reading without words tests passed');
+
+  // Time targets: a long review round offers the next step at six minutes, once,
+  // and goes on if the learner does.
+  const guided = loadApp([], all);
+  guided.run("SettingsManager.set('roundSize', 'all'); ProgressManager.setTotalQuestions('kanji', 1, 80); ProgressManager.setTotalQuestions('kanji', 2, 160)");
+  await guided.run("loadData('kanji', 1).then((items) => items.forEach((e) => ProgressManager.recordAnswer('kanji', 1, e.kanji, true, null, 1000)))");
+  now += 24 * 3600 * 1000;
+  await guided.run("startPlanStep('review')");
+  const offered = () => guided.run('state.offerShown');
+  const dueLeft = () => guided.run("ProgressManager.getOldDueCount('kanji')");
+  const answerAfter = (ms) => {
+    now += ms;
+    guided.run('studyTimer.input(Date.now()); handleAnswer(state.questions[state.index].correctReading, null); advanceQuestion()');
+  };
+  for (let i = 0; i < 5; i++) answerAfter(60000);
+  // Time in Settings, in a hidden tab or idle doesn't bring the offer closer.
+  guided.run("isSettingsOpen = () => true; updateStudyTimer()"); now += 300000;
+  guided.run("isSettingsOpen = () => false; updateStudyTimer(); document.hidden = true; updateStudyTimer()"); now += 300000;
+  guided.run("document.hidden = false; updateStudyTimer()");
+  answerAfter(30000);
+  assert.deepEqual([offered(), dueLeft()], [false, 74]);
+  answerAfter(300000); // idle: one more minute at most
+  assert.deepEqual([offered(), dueLeft(), guided.run('nextPlanStep().id')], [true, 73, 'new']);
+  assert.equal(guided.run('state.screen'), 'quiz', 'the round is not interrupted');
+  guided.run('state.offerShown = false'); // このまま
+  answerAfter(60000);
+  assert.deepEqual([offered(), dueLeft()], [false, 72], 'offered once');
+  assert.equal(guided.run('beginRound(state.questions); state.offerDue'), false, 'nor in a round begun after the goal');
+
+  // Reading ends at four minutes; an ordinary round never offers.
+  await guided.run("startPlanStep('read')");
+  for (let i = 1; i <= 4; i++) {
+    now += 60000;
+    guided.run("studyTimer.input(Date.now()); state.questionShownAt = 0; gradeCard('good')");
+    assert.equal(offered(), i === 4, `after ${i} minutes`);
+  }
+  now += 24 * 3600 * 1000;
+  await guided.run("startCumulative('kanji')");
+  for (let i = 0; i < 8; i++) answerAfter(60000);
+  assert.equal(offered(), false);
+  console.log('time target tests passed');
+
+  // An open home screen starts the new day by itself.
+  const night = loadApp([], all);
+  night.run("ProgressManager.addStudyTime({ read: 120000 }); renderDashboard()");
+  assert.equal(night.byId['today-minutes'].textContent, 2);
+  const midnight = night.timers.find(({ ms }) => ms > 60000);
+  assert.equal(new Date(now + midnight.ms).toTimeString().slice(0, 8), '00:00:01');
+  now += midnight.ms;
+  midnight.task();
+  assert.equal(night.byId['today-minutes'].textContent, 0);
+  console.log('midnight on the home screen test passed');
 })().catch((err) => { console.error(err); process.exitCode = 1; });

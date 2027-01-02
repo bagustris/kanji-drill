@@ -64,6 +64,10 @@ const state = {
   isReplay: false,
   // Which step of the daily plan this session was started as, or null.
   planStep: null,
+  // Whether this round began before the step's time was reached, so it still has to
+  // offer moving on; and whether that offer is on screen.
+  offerDue: false,
+  offerShown: false,
   // Returns the size of a round that ignores the roundSize setting, or null.
   roundLimit: null,
   screen: 'home',
@@ -86,6 +90,10 @@ const el = {
   summaryGradeDone: document.getElementById('summary-grade-done'),
   summaryPlanDone: document.getElementById('summary-plan-done'),
   notice: document.getElementById('notice'),
+  planOffer: document.getElementById('plan-offer'),
+  planOfferText: document.getElementById('plan-offer-text'),
+  btnPlanOfferNext: document.getElementById('btn-plan-offer-next'),
+  btnPlanOfferStay: document.getElementById('btn-plan-offer-stay'),
   noticeText: document.getElementById('notice-text'),
   btnNoticeBackup: document.getElementById('btn-notice-backup'),
   btnNoticeRetry: document.getElementById('btn-notice-retry'),
@@ -343,19 +351,38 @@ function studyStep() {
 }
 
 // Called whenever the screen changes or the app is hidden. Time is saved then, and
-// about once a minute while studying, not on every tap: each save writes the whole
-// progress record.
+// about once a minute while studying, not on every tap.
 function updateStudyTimer() {
-  const now = performance.now();
+  const now = Date.now();
   studyTimer.setStep(studyStep(), now);
-  ProgressManager.addStudyTime(studyTimer.take(now));
+  saveStudyTime(now);
 }
 
+function saveStudyTime(now) {
+  studyTimer.take(now).forEach(({ at, times }) => ProgressManager.addStudyTime(times, at));
+}
+
+// At midnight today's numbers start again, also on a home screen nobody touches.
+(function waitForMidnight() {
+  const wait = new Date().setHours(24, 0, 1, 0) - Date.now();
+  setTimeout(() => {
+    updateStudyTimer();
+    if (state.screen === 'home') renderDashboard();
+    waitForMidnight();
+  }, wait);
+}());
+
 ['pointerdown', 'keydown', 'scroll'].forEach((type) => document.addEventListener(type, () => {
-  studyTimer.input(performance.now());
-  if (studyTimer.pendingMs() >= SAVE_TIME_EVERY_MS) ProgressManager.addStudyTime(studyTimer.take(performance.now()));
+  const now = Date.now();
+  studyTimer.input(now);
+  if (studyTimer.pendingMs() >= SAVE_TIME_EVERY_MS) saveStudyTime(now);
 }, { capture: true, passive: true }));
 window.addEventListener('pagehide', () => { updateStudyTimer(); ProgressManager.handOver(); });
+
+// How many kanji were known when no word at all was found for them (most kanji of
+// grades 7-9 are in no word of the data). Reading stays off until there are more.
+let noWordsFor = null;
+const knownKanjiCount = () => ProgressManager.getSeenTexts('kanji').length;
 
 function planNumbers() {
   const [{ steps }] = ProgressManager.getStudyDays(1);
@@ -365,13 +392,54 @@ function planNumbers() {
     newToday: ProgressManager.getFirstSeenToday('kanji').length,
     newLeft: ProgressManager.getNextNewGrade('kanji') !== null,
     readMs: steps.read || 0,
-    known: studiedGrades('kanji').length > 0,
+    known: studiedGrades('kanji').length > 0 && noWordsFor !== knownKanjiCount(),
   };
 }
 
 function nextPlanStep() {
   return DailyPlan.next(DailyPlan.steps(planNumbers()));
 }
+
+// Whether the running plan step is one that ends by time and isn't there yet.
+function isBeforeGoal() {
+  const goal = DailyPlan.goalMs(state.planStep);
+  const [{ steps }] = ProgressManager.getStudyDays(1);
+  return goal !== null && (steps[state.planStep] || 0) < goal;
+}
+
+// Between two cards of a plan round: once the step's time is reached, a bar offers
+// the next step. It doesn't interrupt; answering on is staying. What is left
+// unanswered stays due.
+function checkPlanOffer() {
+  if (!state.offerDue) return;
+  updateStudyTimer(); // counts the time not saved yet
+  if (isBeforeGoal()) return;
+  state.offerDue = false;
+  state.offerShown = true;
+  const next = nextPlanStep();
+  const [label, gloss] = next ? PLAN_LABELS[next.id] : ['', ''];
+  const minutes = DailyPlan.goalMs(state.planStep) / 60000;
+  const english = (text) => { const span = document.createElement('span'); span.textContent = text; return span; };
+  el.planOfferText.replaceChildren(
+    next ? `${minutes}分できました！` : `${minutes}分できました！きょうの分はおわり！`,
+    english(next ? `${minutes} minutes done` : `${minutes} minutes done. Today's plan is done`),
+  );
+  el.btnPlanOfferNext.replaceChildren(next ? `つぎ：${label}` : 'おわる', english(next ? `Next: ${gloss}` : 'Finish'));
+}
+
+function renderPlanOffer() {
+  el.planOffer.classList.toggle('hidden', !state.offerShown);
+}
+
+el.btnPlanOfferNext.addEventListener('click', () => {
+  const next = nextPlanStep();
+  if (next) startPlanStep(next.id);
+  else showScreen('home');
+});
+el.btnPlanOfferStay.addEventListener('click', () => {
+  state.offerShown = false;
+  renderPlanOffer();
+});
 
 const PLAN_LABELS = { review: ['ふくしゅう', 'Review'], new: ['新しい漢字', 'New kanji'], read: ['言葉と文を読む', 'Read words and sentences'] };
 
@@ -384,7 +452,7 @@ function renderToday() {
   const amount = {
     review: numbers.due > 0 ? `${numbers.due}問・${goal(numbers.reviewMs, DailyPlan.GOALS.reviewMs)}` : 'なし None due',
     new: numbers.newLeft ? `${Math.min(numbers.newToday, DailyPlan.GOALS.newKanji)} / ${DailyPlan.GOALS.newKanji}字` : 'ぜんぶ見ました All seen',
-    read: numbers.known || numbers.readMs > 0 ? goal(numbers.readMs, DailyPlan.GOALS.readMs) : '漢字のあとで After some kanji',
+    read: numbers.known || numbers.readMs > 0 ? goal(numbers.readMs, DailyPlan.GOALS.readMs) : noWordsFor === null ? '漢字のあとで After some kanji' : '言葉がまだありません No words yet',
   };
   const span = (className, text) => {
     const node = document.createElement('span');
@@ -429,7 +497,9 @@ function renderToday() {
   el.todayMinutes.textContent = minutes(today.ms);
   el.todayGoal.textContent = `めやす ${minutes(DailyPlan.TOTAL_MS)}分 / goal ${minutes(DailyPlan.TOTAL_MS)} min`;
   const missed = week[5].ms === 0 && week.slice(0, 5).some((day) => day.ms > 0);
-  el.todayNote.textContent = next === null ? 'きょうの分はおわり！ Today\'s plan is done'
+  el.todayNote.textContent = next === null && !numbers.known && noWordsFor !== null
+    ? 'きょうの分はおわり！いまの漢字を使う言葉はまだありません Today\'s plan is done. There are no words with your kanji yet'
+    : next === null ? 'きょうの分はおわり！ Today\'s plan is done'
     : today.ms >= DailyPlan.TOTAL_MS ? (numbers.due > 0
       ? `${minutes(DailyPlan.TOTAL_MS)}分できました！ふくしゅうはあと${numbers.due}問 ${minutes(DailyPlan.TOTAL_MS)} minutes reached, reviews left: ${numbers.due}`
       : `${minutes(DailyPlan.TOTAL_MS)}分できました！ ${minutes(DailyPlan.TOTAL_MS)} minutes reached`)
@@ -486,13 +556,31 @@ async function startPlanStep(step) {
   } else {
     if (grades.length === 0) return;
     // Learn cards of words, which show the reading, meaning and example sentences.
+    const readToday = (entry) => ProgressManager.wasSeenToday(idOf('word', entry));
+    const wordsToRead = (items, count) => DailyPlan.wordsToRead(shuffle(items), {
+      today: new Set(ProgressManager.getFirstSeenToday('kanji')),
+      known: new Set(ProgressManager.getSeenTexts('kanji')),
+      readToday,
+    }, count);
     await startSession('word', {
-      grade: null, isReview: true, planStep: step, studyMode: 'learn', load: cumulativeLoader('word', grades),
-      pickPool: (items) => DailyPlan.wordsToRead(shuffle(items), {
-        today: new Set(ProgressManager.getFirstSeenToday('kanji')),
-        known: new Set(ProgressManager.getSeenTexts('kanji')),
-        readToday: (entry) => ProgressManager.wasSeenToday(idOf('word', entry)),
-      }, roundSizeFor(items)),
+      grade: null, isReview: true, planStep: step, studyMode: 'learn',
+      // Nothing new to read in the grades studied: look in every grade.
+      load: async () => {
+        const items = await cumulativeLoader('word', grades)();
+        const [best] = wordsToRead(items, 1);
+        if (best && !readToday(best)) return items;
+        try {
+          return await cumulativeLoader('word', [...el.gradeButtons].map((btn) => Number(btn.dataset.grade)))();
+        } catch (err) {
+          if (best) return items;
+          throw err;
+        }
+      },
+      pickPool: (items) => {
+        const words = wordsToRead(items, roundSizeFor(items));
+        noWordsFor = words.length === 0 ? knownKanjiCount() : null;
+        return words;
+      },
     });
   }
 }
@@ -1905,6 +1993,8 @@ function beginRound(questions, isReplay = false) {
   state.learnCounts = { again: 0, hard: 0, good: 0, easy: 0 };
   state.learnAgainItems = [];
   state.hintedItems = [];
+  state.offerDue = isBeforeGoal();
+  state.offerShown = false;
   showScreen('quiz');
   renderQuestion();
 }
@@ -2577,6 +2667,7 @@ function drawPrompt(q, showAnswer) {
 
 function renderQuestion() {
   renderGen++;
+  renderPlanOffer();
   state.recallMs = null;
   state.revealedAt = 0;
   el.quizRecall.classList.add('hidden');
@@ -2760,20 +2851,22 @@ function getNavGroups() {
     ].filter((group) => group.items.length > 0);
   }
   if (state.screen === 'quiz') {
+    const offer = { items: state.offerShown ? [el.btnPlanOfferNext, el.btnPlanOfferStay] : [], cols: 2 };
     // Learn mode swaps the 2x2 MCQ grid for the 4-across self-grade row —
     // the answer is already on screen (see renderQuestion), so there's no
     // flip step to navigate through.
     if (state.isLearn) {
-      return [{ items: [el.btnQuit], cols: 1 }, { items: [...el.quizGradeButtons.children], cols: 4 }];
+      return [{ items: [el.btnQuit], cols: 1 }, offer, { items: [...el.quizGradeButtons.children], cols: 4 }];
     }
     if (state.isRecall) {
       const answer = RecallCard.isRevealed(state.card)
         ? { items: enabledItems(el.quizGradeButtons.children), cols: 4 }
         : { items: [el.btnRecallHint, el.btnRecallReveal].filter((btn) => !btn.classList.contains('hidden')), cols: 2 };
-      return [{ items: [el.btnQuit], cols: 1 }, answer];
+      return [{ items: [el.btnQuit], cols: 1 }, offer, answer];
     }
     return [
       { items: [el.btnQuit], cols: 1 },
+      offer,
       isRecalling() ? { items: [el.quizRecall], cols: 1 } : { items: [...el.quizOptions.children], cols: 2 },
     ];
   }
@@ -2950,8 +3043,9 @@ document.addEventListener('keydown', (e) => {
   // Choices still hidden: Enter/Space/→ show them; number keys do nothing.
   if (isRecalling()) {
     if (e.key === '0') { el.btnQuit.click(); return; }
-    const onQuit = document.activeElement === el.btnQuit && (e.key === 'Enter' || e.key === ' ');
-    if (!onQuit && (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowRight')) {
+    const onButton = [el.btnQuit, el.btnPlanOfferNext, el.btnPlanOfferStay].includes(document.activeElement)
+      && (e.key === 'Enter' || e.key === ' ');
+    if (!onButton && (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowRight')) {
       e.preventDefault();
       // Nor may one held down from skipping the last answer show these choices.
       if (!e.repeat) revealChoices();
@@ -3231,6 +3325,8 @@ async function openLookup(entries) {
   state.pickPool = null;
   state.planStep = null;
   state.roundLimit = null;
+  state.offerDue = false;
+  state.offerShown = false;
   state.itemList = entries;
   state.questions = entries.map((entry) => ({
     ...buildCard(entry, 'kanji'),
@@ -3550,8 +3646,10 @@ function advanceQuestion() {
   state.autoAdvancing = false;
   el.quizContinue.classList.add('hidden');
   state.index++;
-  if (state.index < state.questions.length) renderQuestion();
-  else showSummary();
+  if (state.index < state.questions.length) {
+    checkPlanOffer();
+    renderQuestion();
+  } else showSummary();
 }
 
 // One review row: the prompt, its meaning, and the answer. Reverse mode's

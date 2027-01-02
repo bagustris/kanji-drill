@@ -19,15 +19,64 @@ const MIN = 60 * 1000;
   timer.input(60000);
   timer.input(60000 + 10 * MIN); // walked away: only the idle limit counts
   timer.setStep(null, 65000 + 10 * MIN);
-  assert.deepEqual(timer.take(99 * MIN), { review: 40000, read: 10000 + MIN + 5000 });
-  assert.deepEqual(timer.take(100 * MIN), {}, 'taken once');
+  const times = (now) => Object.assign({}, ...timer.take(now).map((part) => part.times));
+  assert.deepEqual(times(99 * MIN), { review: 40000, read: 10000 + MIN + 5000 });
+  assert.deepEqual(timer.take(100 * MIN), [], 'taken once');
 
   timer.setStep('new', 200 * MIN); // coming back counts as an action
-  assert.equal(timer.take(200 * MIN + 30000).new, 30000);
-  assert.equal(timer.take(200 * MIN + 45000).new, 15000, 'taking does not stop the clock');
+  assert.equal(times(200 * MIN + 30000).new, 30000);
+  assert.equal(times(200 * MIN + 45000).new, 15000, 'taking does not stop the clock');
   assert.equal(timer.pendingMs(), 0);
+
+  timer.input(199 * MIN); // the device clock went back
+  timer.setStep(null, 199 * MIN + 1000);
+  assert.ok(timer.pendingMs() <= 1000);
   console.log('study timer tests passed');
 }
+
+// Midnight, here in a time zone with clock changes (02:00 -> 03:00 on 2027-03-14,
+// 02:00 -> 01:00 on 2027-11-07).
+const zone = process.env.TZ;
+process.env.TZ = 'America/New_York';
+{
+  const at = (...date) => new Date(...date).getTime();
+  const parts = (timer, now) => timer.take(now).map((part) => [new Date(part.at).toDateString(), part.times]);
+  const open = (now) => { const timer = StudyTimer.create(MIN); timer.setStep('read', now); return timer; };
+
+  let timer = open(at(2026, 11, 31, 23, 59, 40));
+  assert.deepEqual(parts(timer, at(2027, 0, 1, 0, 0, 10)), [['Thu Dec 31 2026', { read: 20000 }], ['Fri Jan 01 2027', { read: 10000 }]]);
+
+  // Saved on the way: nothing is lost or counted twice.
+  timer = open(at(2027, 0, 1, 23, 59, 40));
+  assert.deepEqual(parts(timer, at(2027, 0, 1, 23, 59, 50)), [['Fri Jan 01 2027', { read: 10000 }]]);
+  timer.input(at(2027, 0, 2, 0, 0, 5));
+  assert.deepEqual(parts(timer, at(2027, 0, 2, 0, 0, 20)), [['Fri Jan 01 2027', { read: 10000 }], ['Sat Jan 02 2027', { read: 20000 }]]);
+
+  // Left alone over midnight: one idle limit in all, not one per day.
+  timer = open(at(2027, 0, 2, 23, 59, 30));
+  assert.deepEqual(parts(timer, at(2027, 0, 3, 8)), [['Sat Jan 02 2027', { read: 30000 }], ['Sun Jan 03 2027', { read: 30000 }]]);
+
+  // A day of 23 and one of 25 hours, studied to the end.
+  for (const [month, day, hours] of [[2, 14, 23], [10, 7, 25]]) {
+    timer = StudyTimer.create(48 * 60 * MIN);
+    timer.setStep('read', at(2027, month, day));
+    const [[, first], [, second]] = parts(timer, at(2027, month, day + 1, 0, 0, 5));
+    assert.deepEqual([first.read, second.read], [hours * 60 * MIN, 5000]);
+  }
+  console.log('midnight tests passed');
+}
+
+{
+  const start = (time, ...now) => /DTSTART:(\w+)\r\nDTEND:(\w+)/.exec(StudyReminder.ics(time, 'u', new Date(...now))).slice(1).join();
+  assert.equal(start('02:30', 2027, 2, 14, 12), '20270315T023000,20270315T024500', 'the time asked for, not the one of the day it was skipped');
+  assert.equal(start('02:30', 2027, 2, 14, 1), '20270315T023000,20270315T024500', 'skipped today: from tomorrow');
+  assert.equal(start('02:30', 2027, 2, 13, 12), '20270314T023000,20270314T024500');
+  assert.equal(start('01:50', 2027, 2, 14, 0), '20270314T015000,20270314T020500', 'always 15 minutes');
+  assert.equal(start('01:30', 2027, 10, 7, 12), '20271108T013000,20271108T014500');
+  console.log('clock change tests passed');
+}
+if (zone === undefined) delete process.env.TZ;
+else process.env.TZ = zone;
 
 {
   const day = { due: 12, reviewMs: 0, newToday: 0, newLeft: true, readMs: 0, known: true };

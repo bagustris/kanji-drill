@@ -18,6 +18,8 @@ source of truth for the app version.
 ### Added
 - A bar at the top when answers can't be saved (storage full or blocked), with a
   button to save a backup, and one on the home screen when a new version is ready.
+- きょう: in a long review or reading round, a bar offers the next step once the
+  step's 6 or 4 minutes are reached. Keep answering to stay.
 
 ### Fixed
 - Progress is no longer lost when the app is open in several tabs, when one of them
@@ -25,6 +27,11 @@ source of truth for the app version.
 - When storage is full or can't be read, answers stay for the session and are saved
   as soon as that works again. Saved progress is never replaced by an empty record.
 - A backup with a date that doesn't exist is refused.
+- きょう: Read no longer returns to the home screen again and again when your kanji are
+  in no word of their grade. It looks in all grades, and says so if there are none.
+- Study time around midnight counts for the day it was spent on, and an open home
+  screen starts the new day by itself.
+- The calendar reminder keeps the time you asked for when the clocks change.
 
 ## [2027-01-02.3]
 

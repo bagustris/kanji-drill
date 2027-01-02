@@ -9,7 +9,7 @@ const DailyPlan = (() => {
 
   // `due`: reviews due today of kanji met before today. `newToday`: kanji met for
   // the first time today. `newLeft`: whether any grade still has unseen kanji.
-  // `known`: whether any kanji was studied, so there are words to read.
+  // `known`: whether any kanji was studied and there are words to read with them.
   //
   // Review and reading also end by time: a backlog after a break must not block
   // the rest of the day.
@@ -19,6 +19,11 @@ const DailyPlan = (() => {
       { id: 'new', done: newToday >= GOALS.newKanji || !newLeft, available: newLeft },
       { id: 'read', done: readMs >= GOALS.readMs, available: known },
     ];
+  }
+
+  // What ends a step by time, or null: new kanji are counted, not timed.
+  function goalMs(step) {
+    return { review: GOALS.reviewMs, read: GOALS.readMs }[step] ?? null;
   }
 
   // The step to do now, or null when the day is done.
@@ -51,5 +56,5 @@ const DailyPlan = (() => {
       .map(({ entry }) => entry);
   }
 
-  return { GOALS, TOTAL_MS, steps, next, newRoundSize, wordsToRead };
+  return { GOALS, TOTAL_MS, steps, goalMs, next, newRoundSize, wordsToRead };
 })();

@@ -178,7 +178,9 @@ The きょう card. All three modules are pure; `app.js` feeds them (`planNumber
 
 - `studyStep()` names what the time on screen counts for, null for nothing (home, summary, Settings open). `updateStudyTimer()` must run
   whenever that changes; `showScreen()`, Settings and `visibilitychange` do it. Time is saved there and about once a
-  minute, because each save writes the whole progress record (`days`, by local `YYYY-MM-DD`).
+  minute (`days`, by local `YYYY-MM-DD`). `take()` gives one part per local day; pass its `at` on to `addStudyTime()`.
+- `checkPlanOffer()` runs between two cards and shows the bar that offers the next step at the time goal. It must never
+  interrupt the round. `noWordsFor` keeps Read off while no word of the data uses the known kanji.
 - A plan round is a normal session with `state.planStep` set, and `state.roundLimit` where the round size
   isn't the setting. Anything else that fills `state` for a round must reset both, as `openLookup()` does.
 - "Review" means due and first met before today (`isOldDue()`), so missing a new kanji doesn't reopen step 1.
