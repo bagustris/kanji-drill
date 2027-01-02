@@ -164,7 +164,7 @@
         <h3 id="today-heading">きょう<span>Today</span></h3>
         <p class="today-time"><strong id="today-minutes">0</strong>分<span id="today-goal"></span></p>
       </div>
-      <p id="today-note" class="today-note"></p>
+      <p id="today-note" class="today-note" role="status"></p>
       <p id="today-result" class="today-result hidden"></p>
       <details id="today-plan" class="today-plan" open>
         <summary>ステップを見る<span>Show steps</span></summary>
@@ -252,6 +252,11 @@
     <div class="quiz-topbar">
       <button id="btn-quit" class="link-btn"><span class="key-badge">0</span>&larr; やめる</button>
       <div id="quiz-progress" class="quiz-progress"></div>
+    </div>
+    <div id="plan-offer" class="plan-offer hidden" role="status">
+      <p id="plan-offer-text"></p>
+      <button id="btn-plan-offer-next" type="button"></button>
+      <button id="btn-plan-offer-stay" type="button">このまま<span>Keep going</span></button>
     </div>
     <div class="quiz-card">
       <div id="quiz-leech-badge" class="quiz-leech-badge hidden">にがて<span>Weak spot</span></div>

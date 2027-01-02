@@ -747,8 +747,9 @@ html, body {
   outline-offset: 2px;
 }
 
-/* Answers that could not be saved, or a new version waiting. */
-.notice {
+/* Answers that could not be saved, or a new version waiting; and, in a round of the
+   daily plan, the offer to move on once the step's time is reached. */
+.notice, .plan-offer {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -763,11 +764,12 @@ html, body {
   border: 1px solid var(--border);
   border-radius: var(--radius);
 }
-.notice.hidden, .notice button.hidden { display: none; }
+.notice.hidden, .notice button.hidden, .plan-offer.hidden { display: none; }
+.plan-offer { width: 100%; }
 .notice.warning { border: 2px solid var(--accent); }
-.notice p { flex: 1 1 14rem; margin: 0; }
-.notice span { display: block; font-size: 0.7rem; color: var(--muted); }
-.notice button { padding: 0.4rem 0.8rem; font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--border); border-radius: 8px; cursor: pointer; }
+.notice p, .plan-offer p { flex: 1 1 14rem; margin: 0; }
+.notice span, .plan-offer span { display: block; font-size: 0.7rem; color: var(--muted); }
+.notice button, .plan-offer button { padding: 0.4rem 0.8rem; font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--border); border-radius: 8px; cursor: pointer; }
 
 /* Daily plan (きょう): time today, three steps, the last week, a reminder. */
 .today-card {
