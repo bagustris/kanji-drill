@@ -6,6 +6,7 @@ const vm = require('vm');
 const assert = require('node:assert');
 
 const PROGRESS = 'kanji-drill-progress';
+const DAYS = 'kanji-drill-days';
 const SETTINGS = 'kanji-drill-settings';
 const store = {};
 let room = Infinity; // characters that fit in storage
@@ -46,7 +47,7 @@ const file = JSON.parse(text);
 assert.deepEqual(Object.keys(file), ['app', 'format', 'savedAt', 'data']);
 assert.deepEqual([file.app, file.format, file.savedAt], ['kanji-drill', 1, new Date(2026, 11, 30, 23, 59).toISOString()]);
 assert.deepEqual(Object.keys(file.data), [PROGRESS, SETTINGS]);
-assert.deepEqual(file.data[PROGRESS], JSON.parse(before[PROGRESS]));
+assert.deepEqual(file.data[PROGRESS], { ...JSON.parse(before[PROGRESS]), days: JSON.parse(before[DAYS]).days }, 'study time is in the progress record');
 console.log('save test passed');
 
 // Anything that isn't a complete backup of this app is refused with a message,
@@ -80,10 +81,16 @@ refused(JSON.stringify({ ...file, data: undefined }), /damaged/);
   (d) => { d[PROGRESS].grades.grade1 = 5; },
   (d) => { d[PROGRESS].hooks['川'] = { a: 1 }; },
   (d) => { d[PROGRESS].history = [1, 0]; },
+  (d) => { d[PROGRESS].days = { '2027-02-31': { read: 5 } }; },
+  (d) => { d[PROGRESS].days = { '2027-2-3': { read: 5 } }; },
+  (d) => { d[PROGRESS].days = { '2027-02-28': { read: -5 } }; },
   (d) => { d[SETTINGS].roundSize = 0; },
   (d) => { d[SETTINGS].studyMode = 'exam'; },
   (d) => { d[SETTINGS].autoAdvance = 'yes'; },
 ].forEach((change) => refused(withData(change), /damaged/));
+// A step from a later version is kept: it still counts towards the day.
+const laterStep = withData((d) => { d[PROGRESS].days = { '2028-02-29': { writing: 5 } }; });
+assert.deepEqual(Backup.parse(laterStep, stores)[PROGRESS].days, { '2028-02-29': { writing: 5 } });
 console.log('refused file tests passed');
 
 // Progress saved by the first versions still loads: it has no schedule and no
@@ -109,8 +116,9 @@ const second = saved();
 assert.equal(restore(text), true);
 assert.deepEqual([JSON.parse(store[PROGRESS]), JSON.parse(store[SETTINGS])], [JSON.parse(before[PROGRESS]), file.data[SETTINGS]]);
 assert.equal(P.getHook('川'), 'three "streams"');
+assert.deepEqual(JSON.parse(store[DAYS]).days, JSON.parse(before[DAYS]).days);
 assert.equal(store[`${PROGRESS}.before-restore`], second[PROGRESS]);
-assert.equal(Object.keys(store).length, 4);
+assert.equal(Object.keys(store).length, 6, 'three records and the three they replaced');
 console.log('restore tests passed');
 
 // Full storage: wherever it runs out, everything is put back.
@@ -133,5 +141,5 @@ assert.equal(restore(text), false);
 assert.deepEqual(saved(), {});
 room = Infinity;
 assert.equal(restore(text), true);
-assert.deepEqual(Object.keys(store).sort(), [PROGRESS, SETTINGS]);
+assert.deepEqual(Object.keys(store).sort(), [DAYS, PROGRESS, SETTINGS]);
 console.log('full storage tests passed');

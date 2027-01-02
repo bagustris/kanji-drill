@@ -747,6 +747,28 @@ html, body {
   outline-offset: 2px;
 }
 
+/* Answers that could not be saved, or a new version waiting. */
+.notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  width: calc(100% - 2rem);
+  max-width: 640px;
+  box-sizing: border-box;
+  margin: 0.5rem auto;
+  padding: 0.7rem 1rem;
+  font-size: 0.85rem;
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.notice.hidden, .notice button.hidden { display: none; }
+.notice.warning { border: 2px solid var(--accent); }
+.notice p { flex: 1 1 14rem; margin: 0; }
+.notice span { display: block; font-size: 0.7rem; color: var(--muted); }
+.notice button { padding: 0.4rem 0.8rem; font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--border); border-radius: 8px; cursor: pointer; }
+
 /* Daily plan (きょう): time today, three steps, the last week, a reminder. */
 .today-card {
   margin: 1rem 0;

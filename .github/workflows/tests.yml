@@ -1,0 +1,35 @@
+name: Tests
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Node suites
+        run: |
+          failed=0
+          for suite in js/__tests__/*-tests.js js/learning/*/__tests__/run-tests.js; do
+            echo "::group::$suite"
+            node "$suite" || { failed=1; echo "::error::$suite failed"; }
+            echo "::endgroup::"
+          done
+          exit $failed
+      # Outside the repository, which has no package.json.
+      - name: Two pages in a real browser
+        run: |
+          npm install --prefix "$RUNNER_TEMP/browser" playwright@1
+          "$RUNNER_TEMP/browser/node_modules/.bin/playwright" install --with-deps --only-shell chromium
+          NODE_PATH="$RUNNER_TEMP/browser/node_modules" node js/__tests__/two-tabs-test.js
