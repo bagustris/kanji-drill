@@ -407,7 +407,7 @@ function renderToday() {
   const results = [
     ['新しい漢字', 'new kanji', numbers.newToday],
     ['ふくしゅう', 'reviewed', ProgressManager.getSeenTodayCount('kanji') - numbers.newToday],
-    ['言葉', 'words', ProgressManager.getSeenTodayCount('word')],
+    ['言葉', 'words', ProgressManager.getSeenTodayCount('word', 'wordMeaning')],
     ['文', 'sentences', ProgressManager.getSeenTodayCount('sentence')],
   ].filter(([, , count]) => count > 0);
   el.todayResult.classList.toggle('hidden', results.length === 0);

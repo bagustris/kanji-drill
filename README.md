@@ -126,9 +126,10 @@ The main concept is "how kanji is read in particular words" and "how to associat
   Recall, because reviewing means remembering before you see the answer.
 
   The summary's main button leads to the next step. Above the steps, the card counts
-  today's new kanji, kanji reviewed, words and sentences, from any round, each once.
+  today's new kanji, kanji reviewed, words and sentences, each once. Kanji count from
+  漢字 rounds, words also from 言葉の意味.
   Ordinary rounds complete the steps too: due kanji answered correctly, new kanji
-  met, and time in Words and Sentences. After 15 minutes the card says so, but
+  met, and time in Words, Word meaning and Sentences. After 15 minutes the card says so, but
   steps that are left stay open. When the plan is done, the steps fold away under
   ステップを見る. The rules are in
   `js/learning/plan/DailyPlan.js`.
