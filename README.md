@@ -362,12 +362,22 @@ GitHub Pages as it does locally.
   (`OPERATIONS`) that shows at once and waits in `pending`; `commit()` applies it
   to the newest stored record under a lock shared by all tabs (Web Locks). It is
   dropped only if that grade or everything was reset or restored after it was made.
-  A closing tab leaves what it couldn't save under `kanji-drill-unsaved:<id>`, and
+- **A save that is tried again late** must not undo newer answers from other tabs.
+  `kanji-drill-recent` keeps the last 200 answers with what each one changed: those
+  newer than the late change are taken back, it is applied, and they are applied
+  again, so the result is the same as if all came from one tab. If the log is gone
+  (no room, or an older version saved meanwhile), the newer work wins: a late answer
+  is counted without moving the schedule, and a late reset keeps items answered
+  since, with their earlier counts.
+- A closing tab leaves what it couldn't save under `kanji-drill-unsaved:<id>`, and
   the next save in any tab takes it over. An open tab from before this existed takes
   no lock, so close old tabs after an update; the app now offers a reload.
 - **When storage is full or blocked**, answers of the session stay in memory, a bar
   at the top says so and offers a backup, which includes them, and each later answer
-  tries to save again. A record that can't be read is never replaced; one that is
+  tries to save again. If the saved record could never be read in that tab, no
+  backup is offered: it would lack everything saved before, and restoring it would
+  replace that. Those answers are lost when the tab is closed before storage works
+  again, and the bar asks to keep it open. A record that can't be read is never replaced; one that is
   damaged is kept under `<key>.damaged` first.
 - Read-only getters go through a memoized snapshot (`readSnapshot()`).
   This isn't a micro-optimization: `QuestionSelector` asks for stats once per

@@ -26,6 +26,9 @@ source of truth for the app version.
   still runs an older version, or when a backup is restored meanwhile.
 - When storage is full or can't be read, answers stay for the session and are saved
   as soon as that works again. Saved progress is never replaced by an empty record.
+- A save that is tried again late no longer undoes newer answers, notes or a newer
+  start after a reset in another tab.
+- A backup holds what a closed tab left unsaved, and nothing twice.
 - A backup with a date that doesn't exist is refused.
 - きょう: Read no longer returns to the home screen again and again when your kanji are
   in no word of their grade. It looks in all grades, and says so if there are none.
