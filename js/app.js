@@ -56,6 +56,12 @@ const state = {
   // revealed answer is waiting for the user to move on manually.
   advanceTimer: null,
   awaitingContinue: false,
+  // True while a revealed answer will move on by itself. つづける, →, Enter and
+  // Space skip the rest of that wait.
+  autoAdvancing: false,
+  answeredAt: 0,
+  // True while もう一回 repeats the round just played: scored, never recorded.
+  isReplay: false,
   screen: 'home',
 };
 
@@ -70,7 +76,10 @@ const el = {
   gradeCounts: document.querySelectorAll('.grade-count'),
   gradeButtons: document.querySelectorAll('.grade-btn'),
   btnQuit: document.getElementById('btn-quit'),
+  btnNextRound: document.getElementById('btn-next-round'),
+  btnNextRoundLabel: document.getElementById('btn-next-round-label'),
   btnRetry: document.getElementById('btn-retry'),
+  summaryGradeDone: document.getElementById('summary-grade-done'),
   btnHome: document.getElementById('btn-home'),
   btnHomeTitle: document.getElementById('btn-home-title'),
   quizProgress: document.getElementById('quiz-progress'),
@@ -222,10 +231,11 @@ el.recommendationBanner.addEventListener('click', () => {
 el.btnQuit.addEventListener('click', () => showScreen('home'));
 el.btnHome.addEventListener('click', () => showScreen('home'));
 el.btnHomeTitle.addEventListener('click', () => showScreen('home'));
-el.btnRetry.addEventListener('click', () => startRound());
+el.btnNextRound.addEventListener('click', () => startRound());
+el.btnRetry.addEventListener('click', () => replayRound());
 el.quizContinue.addEventListener('click', () => {
   if (state.isLookup) stepLookup(1);
-  else if (state.awaitingContinue) advanceQuestion();
+  else continueQuiz();
 });
 el.quizGradeButtons.querySelectorAll('.quiz-grade-btn').forEach((btn) => {
   btn.addEventListener('click', () => gradeCard(btn.dataset.quality));
@@ -374,9 +384,9 @@ function speakReading(reading, onEnd) {
 // nothing is instant or interminable. With audio on this is only the floor — the
 // advance also waits for the utterance to finish (see handleAnswer).
 // Auto-advance's floor while example words are on screen (see handleAnswer)
-// — long enough for a quick read of the 熟語 list, short enough to still feel
-// automatic.
-const EXAMPLES_READ_MS = 5000;
+// — long enough for a glance at the 熟語 list, short enough to still feel
+// automatic. つづける skips it; turning auto-advance off gives unlimited time.
+const EXAMPLES_READ_MS = 2500;
 
 function advanceDelayMs(text, isCorrect) {
   const len = (text || '').length;
@@ -736,6 +746,7 @@ function showScreen(name) {
     state.advanceTimer = null;
   }
   state.awaitingContinue = false;
+  state.autoAdvancing = false;
   el.quizContinue.classList.add('hidden');
   // Lookup rides on the Learn flags; don't let them outlive the lookup.
   if (name !== 'quiz' && state.isLookup) {
@@ -895,7 +906,8 @@ function allReadingsHTML(q) {
 // the rest. QuestionSelector ranks within the last two groups.
 // A new kanji waits for another day if a look-alike of it is also new (in this
 // round, or first seen today): meeting both at once invites mixing them up. It
-// is still used when nothing else can fill the round.
+// is still used once no other new one is left, before repeating seen ones, so
+// つづける can always finish a grade.
 function areLookAlikes(a, b) {
   const lists = (x, y) => (similarKanji[x] || []).some(([neighbour]) => neighbour === y);
   return lists(a, b) || lists(b, a);
@@ -932,8 +944,8 @@ function pickQuestions(itemList, mode, count) {
     }
   };
   fill(fresh.filter((c) => !waiting.includes(c)), true);
-  fill(rest.filter((c) => ProgressManager.isSeen(c.id)), false);
   fill(waiting, false);
+  fill(rest.filter((c) => ProgressManager.isSeen(c.id)), false);
   return picked.map((c) => c.entry);
 }
 
@@ -1594,7 +1606,7 @@ function startRound() {
   // narrows which questions get selected; buildQuestion always gets the full
   // state.itemList regardless, so distractor generation keeps its normal
   // candidate pool even when only a handful of leeches are being drilled.
-  // Re-applied here (rather than once in startSession) so Retry — which
+  // Re-applied here (rather than once in startSession) so つづける — which
   // calls startRound() directly — picks up any leech cleared or newly
   // created by the round just played, instead of reusing a stale snapshot.
   const pool = state.pickPool ? state.pickPool(state.itemList) : state.itemList;
@@ -1608,7 +1620,21 @@ function startRound() {
   const configuredSize = SettingsManager.get('roundSize');
   const roundSize = configuredSize === 'all' ? pool.length : configuredSize;
   const count = Math.min(roundSize, pool.length);
-  state.questions = pickQuestions(pool, state.mode, count).map((entry) => ({ entry }));
+  beginRound(pickQuestions(pool, state.mode, count).map((entry) => ({ entry })));
+}
+
+// もう一回: the same questions (same readings and choices) in a new order. Practice
+// only: a right answer minutes after seeing it says little, so it must not clear
+// a lapse or move a review.
+function replayRound() {
+  const questions = state.questions.filter((q) => !q.isRetry)
+    .map((q) => (q.options ? { ...q, options: shuffle(q.options) } : q));
+  beginRound(shuffle(questions), true);
+}
+
+function beginRound(questions, isReplay = false) {
+  state.questions = questions;
+  state.isReplay = isReplay;
   state.index = 0;
   state.score = 0;
   state.missed = [];
@@ -2071,6 +2097,12 @@ function renderHook(q) {
   el.quizHook.classList.remove('hidden');
 }
 
+// A press meant to skip the last answer can land just after auto-advance has
+// drawn this question; it must not uncover or answer it.
+function isSettling() {
+  return state.questionShownAt !== null && performance.now() - state.questionShownAt < RecallCard.SETTLE_MS;
+}
+
 function isRecalling() {
   return state.screen === 'quiz' && !el.quizRecall.classList.contains('hidden');
 }
@@ -2078,7 +2110,7 @@ function isRecalling() {
 // Recall-first: the learner has tried, so show the choices. The answer time is
 // taken here, since it measures recall rather than picking from a list.
 function revealChoices() {
-  if (!isRecalling()) return;
+  if (!isRecalling() || isSettling()) return;
   const now = performance.now();
   state.recallMs = state.questionShownAt === null ? null : now - state.questionShownAt;
   state.revealedAt = now;
@@ -2237,7 +2269,7 @@ function gradeRecallCard(quality) {
   // A repeat within the round is practice only, as in the quiz: the first try
   // is the one that is recorded and scored.
   if (!q.isRetry) {
-    ProgressManager.recordLearnAnswer(state.mode, q.sourceGrade, q.text, quality, { recall: true, hinted: card.hinted });
+    if (!state.isReplay) ProgressManager.recordLearnAnswer(state.mode, q.sourceGrade, q.text, quality, { recall: true, hinted: card.hinted });
     if (quality === 'again') state.learnAgainItems.push(q);
     else if (card.hinted) state.hintedItems.push(q);
     else state.score++;
@@ -2410,7 +2442,7 @@ function renderQuestion() {
       btn.dataset.reading = option;
       // The choices appear where 見る was, so ignore the second half of a double tap.
       btn.addEventListener('click', () => {
-        if (performance.now() - state.revealedAt < 300) return;
+        if (isSettling() || performance.now() - state.revealedAt < 300) return;
         handleAnswer(option, btn);
       });
       el.quizOptions.appendChild(btn);
@@ -2482,7 +2514,7 @@ function getNavGroups() {
     ];
   }
   if (state.screen === 'summary') {
-    return [{ items: [el.btnRetry, el.btnHome], cols: 1 }];
+    return [{ items: [el.btnNextRound, el.btnRetry, el.btnHome], cols: 1 }];
   }
   return [];
 }
@@ -2553,8 +2585,8 @@ const MODE_KEYS = {
 
 // Keyboard shortcuts, mirrored by the on-screen key-badges: MODE_KEYS switch
 // mode and 1-9 pick a grade on the home screen,
-// 1-4 pick a quiz option (matching the 2x2 grid order) and 0 quits, 1/2 retry
-// or return home on the summary screen. On a recall card Enter/Space/→ reveal
+// 1-4 pick a quiz option (matching the 2x2 grid order) and 0 quits. On the
+// summary screen 1 continues, 2 repeats the round and 3 returns home. On a recall card Enter/Space/→ reveal
 // the answer, h opens the hint, and 1-4 grade once it is revealed. Arrow keys move focus between
 // on-screen buttons on every screen.
 document.addEventListener('keydown', (e) => {
@@ -2629,15 +2661,21 @@ document.addEventListener('keydown', (e) => {
     return;
   }
 
-  // While a revealed answer waits for a manual continue (auto-advance off),
-  // →/Enter/Space move on and 0 still quits; other keys are swallowed (the
+  // While a revealed answer is on screen, waiting for the learner or for
+  // auto-advance, →/Enter/Space move on and 0 still quits; other keys are swallowed (the
   // options are already disabled, so there's nothing to navigate to). This is
   // checked before arrow-nav so → advances rather than moving focus.
-  if (state.screen === 'quiz' && state.awaitingContinue) {
+  if (state.screen === 'quiz' && (state.awaitingContinue || state.autoAdvancing)) {
     if (e.key === '0') { el.btnQuit.click(); return; }
+    // Enter/Space on a button reached with the keyboard (Quit, Settings, an
+    // example sentence) is that button's own click. :focus-visible leaves out
+    // one that only kept the focus from a tap.
+    if (e.key !== 'ArrowRight' && document.activeElement?.matches('button:enabled:focus-visible')
+      && document.activeElement !== el.quizContinue) return;
     if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar' || e.key === 'ArrowRight') {
       e.preventDefault();
-      advanceQuestion();
+      // A key still held down from choosing the answer must not skip it.
+      if (!e.repeat) continueQuiz();
     }
     return;
   }
@@ -2648,7 +2686,8 @@ document.addEventListener('keydown', (e) => {
     const onQuit = document.activeElement === el.btnQuit && (e.key === 'Enter' || e.key === ' ');
     if (!onQuit && (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowRight')) {
       e.preventDefault();
-      revealChoices();
+      // Nor may one held down from skipping the last answer show these choices.
+      if (!e.repeat) revealChoices();
       return;
     }
     if (!ARROW_DELTAS[e.key]) return;
@@ -2693,8 +2732,9 @@ document.addEventListener('keydown', (e) => {
   }
 
   if (state.screen === 'summary') {
-    if (e.key === '1') el.btnRetry.click();
-    else if (e.key === '2') el.btnHome.click();
+    if (e.key === '1') el.btnNextRound.click();
+    else if (e.key === '2') el.btnRetry.click();
+    else if (e.key === '3') el.btnHome.click();
   }
 });
 
@@ -3005,7 +3045,9 @@ function renderExamples(q, force = false) {
     el.quizExamples.querySelectorAll('.ex-sentence').forEach((sentence, index) => {
       const example = examples[index];
       sentence.addEventListener('click', () => {
-        if (example?.sentence) AudioPlayer.speak(example.sentence.replace(/\./g, ''));
+        if (!example?.sentence) return;
+        holdRevealedAnswer(); // or auto-advance would cut the sentence off
+        AudioPlayer.speak(example.sentence.replace(/\./g, ''));
       });
     });
     return;
@@ -3032,7 +3074,7 @@ function gradeCard(quality) {
   if (performance.now() - state.questionShownAt < RecallCard.SETTLE_MS) return;
   const q = state.questions[state.index];
 
-  ProgressManager.recordLearnAnswer(state.mode, q.sourceGrade, q.text, quality);
+  if (!state.isReplay) ProgressManager.recordLearnAnswer(state.mode, q.sourceGrade, q.text, quality);
   state.learnCounts[quality] += 1;
   if (quality === 'again') state.learnAgainItems.push(q);
   else state.score++;
@@ -3122,6 +3164,7 @@ function handleAnswer(selected, btnEl) {
   renderExamples(q, !isCorrect);
   el.quizClue.classList.add('hidden');
   state.lastAnswer = { selected, isCorrect };
+  state.answeredAt = performance.now();
   // Redrawn after the answer to add the sound clue (and, on a miss, forced on).
   if (state.mode === 'kanji') renderKanjiComposition(q.text, renderGen, !isCorrect);
   if (!isCorrect) renderHook(q);
@@ -3132,7 +3175,7 @@ function handleAnswer(selected, btnEl) {
   // A repeat within the round is practice only: a right answer seconds after
   // seeing the reading says little, and must not clear the lapse.
   if (!q.isRetry) {
-    ProgressManager.recordAnswer(state.mode, q.sourceGrade, q.text, isCorrect, selected, latencyMs);
+    if (!state.isReplay) ProgressManager.recordAnswer(state.mode, q.sourceGrade, q.text, isCorrect, selected, latencyMs);
     if (isCorrect) { state.score++; state.correctItems.push(q); }
     else state.missed.push(q);
   }
@@ -3168,6 +3211,8 @@ function handleAnswer(selected, btnEl) {
     // that needs its own reading time the reading-length formula doesn't know
     // about.
     const delay = Math.max(advanceDelayMs(readText, isCorrect), (hasVisibleExamples(q) || similarShown) ? EXAMPLES_READ_MS : 0);
+    state.autoAdvancing = true;
+    el.quizContinue.classList.remove('hidden');
     const willSpeak = !!spokenText && audioEnabled() && AudioPlayer.isSupported();
     if (willSpeak) {
       // With audio on, don't cut the spoken reading off: advance only once BOTH
@@ -3196,12 +3241,21 @@ function handleAnswer(selected, btnEl) {
 
 function waitForContinue() {
   state.awaitingContinue = true;
+  state.autoAdvancing = false;
   el.quizContinue.classList.remove('hidden');
 }
 
-// Opening Settings on a revealed answer stops it from moving on by itself: the
-// next question would appear behind the dialog, even after 自動で次へ is
-// switched off there. つづける moves on instead.
+// つづける or its keys: moves on from a revealed answer, cutting an automatic wait
+// short. つづける can appear right under the choice just tapped, so the second half
+// of a double tap must not skip the answer.
+function continueQuiz() {
+  if (state.autoAdvancing && performance.now() - state.answeredAt < RecallCard.SETTLE_MS) return;
+  if (state.awaitingContinue || state.autoAdvancing) advanceQuestion();
+}
+
+// Opening Settings or playing an example sentence on a revealed answer stops it
+// from moving on by itself: the next question would appear behind the dialog (even
+// after 自動で次へ is switched off there), or cut the sentence off. つづける moves on instead.
 function holdRevealedAnswer() {
   if (state.screen !== 'quiz' || !state.lastAnswer || state.awaitingContinue) return;
   clearTimeout(state.advanceTimer);
@@ -3219,6 +3273,7 @@ function advanceQuestion() {
     state.advanceTimer = null;
   }
   state.awaitingContinue = false;
+  state.autoAdvancing = false;
   el.quizContinue.classList.add('hidden');
   state.index++;
   if (state.index < state.questions.length) renderQuestion();
@@ -3243,8 +3298,28 @@ function summaryRowHTML(q) {
   return `<span>${display}</span><span class="missed-item-meaning">${q.meaning}</span><span>${readingHTML(reading)}</span>`;
 }
 
+// Questions of this grade and mode never answered yet; null in a review round,
+// which has no single grade to finish.
+function unseenLeft() {
+  if (state.isReview) return null;
+  return new Set(state.itemList
+    .map((entry) => ProgressManager.getQuestionId(state.mode, entry.sourceGrade, itemText(entry)))
+    .filter((id) => !ProgressManager.isSeen(id))).size;
+}
+
+// A new round goes on through the grade (see pickQuestions), so the button says
+// how many unseen questions are left.
+function renderContinueRound() {
+  const left = unseenLeft();
+  const english = document.createElement('span');
+  english.textContent = left > 0 ? `Continue, ${left} left in this grade` : 'Next round';
+  el.btnNextRoundLabel.replaceChildren(left > 0 ? `つづける（のこり ${left}）` : 'つづける', english);
+  el.summaryGradeDone.classList.toggle('hidden', left !== 0);
+}
+
 function showSummary() {
   showScreen('summary');
+  renderContinueRound();
 
   if (state.isLearn || state.isRecall) {
     const asked = state.questions.filter((q) => !q.isRetry).length;

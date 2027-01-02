@@ -99,11 +99,19 @@ The main concept is "how kanji is read in particular words" and "how to associat
   unlimited time to read what you missed.
   > [!NOTE]
   > When "Show example after answering" is also on, the pause is held to at
-  > least 5 seconds (`EXAMPLES_READ_MS` in `js/app.js`) instead of the usual
+  > least 2.5 seconds (`EXAMPLES_READ_MS` in `js/app.js`) instead of the usual
   > reading-length-scaled delay, so there's time to skim the example before
   > the quiz moves on.
 
-  Opening Settings on a revealed answer stops the timer; つづける moves on.
+  Don't want to wait? つづける (or → / Enter / Space) skips the rest of the pause.
+  Opening Settings or playing an example sentence stops the timer; つづける moves on.
+- **Continue a grade (つづける)** — after a round, the main button shows how many
+  questions of that grade you haven't seen yet and goes on with them (due reviews
+  and misses first). Once you have seen them all, and in review rounds, it
+  simply starts the next round.
+- **Try again (もう一回)** — repeats the questions of the round just played, in a
+  new order. It is scored but practice only: nothing is recorded, so it can't
+  change your progress or review dates.
 - **Recall first (思い出してから選ぶ)** — the four choices stay hidden until you
   tap 見る (or press Enter/Space/→), so you recall the answer before you can
   recognise it. Answer time is measured up to that tap. On by default.
@@ -129,7 +137,7 @@ The main concept is "how kanji is read in particular words" and "how to associat
   miss, and shown as a weak-spot clue with the answer's kana blanked out
   (romaji is not blanked).
 - **Look-alikes apart** — two similar-looking kanji are not introduced on the
-  same day unless nothing else can fill the round.
+  same day unless no other new one is left in the grade.
 - **Relearning a miss** — a wrong answer waits for つづける (even with
   auto-advance on) and shows the examples and, for kanji, its parts. The
   question returns three questions later until answered right; repeats are
