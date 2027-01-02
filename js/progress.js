@@ -562,6 +562,12 @@ const ProgressManager = (() => {
     return Boolean(lastSeen) && new Date(lastSeen).toDateString() === dayKey();
   }
 
+  // How many different questions of this mode were answered today, in any grade.
+  function getSeenTodayCount(mode) {
+    const idPrefix = new RegExp(`^${MODE_PREFIX[mode] || 'grade'}\\d+:`);
+    return Object.keys(readSnapshot().questions).filter((id) => idPrefix.test(id) && wasSeenToday(id)).length;
+  }
+
   // Due today, not counting what was met for the first time today: a new kanji
   // just missed is still being learned.
   function isOldDue(id) {
@@ -781,6 +787,7 @@ const ProgressManager = (() => {
     getOldDueCount,
     getSeenTexts,
     wasSeenToday,
+    getSeenTodayCount,
     getNextNewGrade,
     addStudyTime,
     getStudyDays,

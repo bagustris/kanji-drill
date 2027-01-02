@@ -121,7 +121,13 @@ The main concept is "how kanji is read in particular words" and "how to associat
   3. **Read words and sentences** for 4 minutes: words using today's kanji first,
      then words made only of kanji you know.
 
-  The summary's main button leads to the next step. The rules are in
+  Steps 2 and 3 are always Learn cards: you can't be quizzed on a kanji you have
+  never seen. Step 1 follows the Study mode setting, except that Learn becomes
+  Recall, because reviewing means remembering before you see the answer.
+
+  The summary's main button leads to the next step. Above the steps, the card counts
+  today's new kanji, kanji reviewed and words, from any round, each once. When the
+  plan is done, the steps fold away under ステップを見る. The rules are in
   `js/learning/plan/DailyPlan.js`.
 - **Study time** — the card shows today's minutes and the last 7 days. Time counts
   while a question, card or looked-up kanji is on screen, and stops a minute after your

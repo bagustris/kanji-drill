@@ -761,7 +761,7 @@ html, body {
 .today-head h3 { margin: 0; font-size: 1.1rem; }
 .today-time { margin: 0; text-align: right; }
 .today-time strong { margin-right: 0.15rem; font-size: 1.5rem; font-variant-numeric: tabular-nums; }
-.today-head span, .today-label span, .today-reminder span {
+.today-head span, .today-label span, .today-reminder span, .today-result span, .today-plan summary span {
   display: block;
   font-size: 0.7rem;
   font-weight: normal;
@@ -769,6 +769,11 @@ html, body {
 }
 .today-note { margin: 0.4rem 0 0.7rem; font-size: 0.85rem; color: var(--muted); }
 
+.today-result { margin: 0 0 0.7rem; font-weight: bold; }
+.today-plan:not(.finished) > summary { display: none; }
+.today-plan > summary { cursor: pointer; font-size: 0.9rem; color: var(--muted); }
+.today-plan > summary span { display: inline; margin-left: 0.4rem; }
+.today-plan.finished .today-steps { margin-top: 0.6rem; }
 .today-steps { display: flex; flex-direction: column; gap: 0.5rem; }
 .today-step {
   display: flex;

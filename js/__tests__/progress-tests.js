@@ -84,9 +84,13 @@ assert.equal(P.getOldDueCount('kanji'), 0, 'missed today for the first time: not
 assert.equal(P.getDueCount('kanji'), 1);
 assert.equal(P.getSeenTexts('kanji').join(''), '引羽');
 assert.equal(P.wasSeenToday('grade2:引'), true);
+P.recordAnswer('kanji', 2, '引', true);
+assert.equal(P.getSeenTodayCount('kanji'), 2, 'each kanji counts once');
+assert.equal(P.getSeenTodayCount('word'), 0);
 nextDay();
 assert.equal(P.getOldDueCount('kanji'), 2);
 assert.equal(P.wasSeenToday('grade2:引'), false);
+assert.equal(P.getSeenTodayCount('kanji'), 0);
 ['医', '員'].forEach((text) => P.recordAnswer('kanji', 3, text, true));
 assert.equal(P.getNextNewGrade('kanji'), 1, 'then what was skipped');
 ['一', '右'].forEach((text) => P.recordAnswer('kanji', 1, text, true));

@@ -88,6 +88,8 @@ const el = {
   todayMinutes: document.getElementById('today-minutes'),
   todayGoal: document.getElementById('today-goal'),
   todayNote: document.getElementById('today-note'),
+  todayResult: document.getElementById('today-result'),
+  todayPlan: document.getElementById('today-plan'),
   todaySteps: document.querySelectorAll('.today-step'),
   todayWeek: document.getElementById('today-week'),
   reminderTime: document.getElementById('reminder-time'),
@@ -392,6 +394,24 @@ function renderToday() {
     name.append(span('', english));
     btn.replaceChildren(mark, name, span('today-amount', amount[step.id]));
   });
+  // The steps fold away once the plan is done. Only on that change, so a later
+  // redraw doesn't close them again on someone who opened them.
+  const finished = next === null;
+  if (el.todayPlan.classList.contains('finished') !== finished) {
+    el.todayPlan.classList.toggle('finished', finished);
+    el.todayPlan.open = !finished;
+  }
+
+  const results = [
+    ['新しい漢字', 'new kanji', numbers.newToday],
+    ['ふくしゅう', 'reviewed', ProgressManager.getSeenTodayCount('kanji') - numbers.newToday],
+    ['言葉', 'words', ProgressManager.getSeenTodayCount('word')],
+  ].filter(([, , count]) => count > 0);
+  el.todayResult.classList.toggle('hidden', results.length === 0);
+  el.todayResult.replaceChildren(
+    results.map(([label, , count]) => `${label} ${count}`).join('・'),
+    span('', results.map(([, english, count]) => `${count} ${english}`).join(', ')),
+  );
 
   const week = ProgressManager.getStudyDays(7);
   const today = week[6];
@@ -428,8 +448,11 @@ async function startPlanStep(step) {
   const grades = studiedGrades('kanji');
   const idOf = (mode, entry) => ProgressManager.getQuestionId(mode, entry.sourceGrade, itemText(entry));
   if (step === 'review') {
+    // Reviewing means remembering first, so for the まなぶ setting, whose cards show
+    // the answer at once, the same cards come with the answer hidden.
+    const studyMode = studyModeFor('kanji') === 'learn' ? 'recall' : studyModeFor('kanji');
     await startSession('kanji', {
-      grade: null, isReview: true, planStep: step, studyMode: studyModeFor('kanji'),
+      grade: null, isReview: true, planStep: step, studyMode,
       load: cumulativeLoader('kanji', grades),
       // With nothing due any more, つづける goes on as a normal ふくしゅう round.
       pickPool: (items) => {
@@ -2674,7 +2697,7 @@ function getNavGroups() {
   if (state.screen === 'home') {
     const grids = document.querySelectorAll('.grade-grid');
     return [
-      { items: enabledItems(el.todaySteps), cols: 1 },
+      { items: el.todayPlan.open ? enabledItems(el.todaySteps) : [], cols: 1 },
       // cols tracks the on-screen layout: each mode toggle is a single flex
       // row, so its column count is however many mode buttons it has.
       ...[...el.modeToggles].map((row) => ({ items: enabledItems(row.children), cols: row.children.length })),
