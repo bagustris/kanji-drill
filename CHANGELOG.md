@@ -24,7 +24,8 @@ source of truth for the app version.
 
 ### Changed
 - Auto-advance moves on after at least 2.5 seconds instead of 5 when examples or
-  look-alikes are shown.
+  look-alikes are shown. Playing an example sentence stops it, so the sentence
+  is heard to the end.
 - New kanji held back because they look like one met today now come before
   repeats of kanji already seen, so a grade can be finished in one day.
 

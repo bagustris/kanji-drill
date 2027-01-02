@@ -104,7 +104,7 @@ The main concept is "how kanji is read in particular words" and "how to associat
   > the quiz moves on.
 
   Don't want to wait? つづける (or → / Enter / Space) skips the rest of the pause.
-  Opening Settings on a revealed answer stops the timer; つづける moves on.
+  Opening Settings or playing an example sentence stops the timer; つづける moves on.
 - **Continue a grade (つづける)** — after a round, the main button shows how many
   questions of that grade you haven't seen yet and goes on with them (due reviews
   and misses first). Once you have seen them all, and in review rounds, it

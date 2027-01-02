@@ -2097,6 +2097,12 @@ function renderHook(q) {
   el.quizHook.classList.remove('hidden');
 }
 
+// A press meant to skip the last answer can land just after auto-advance has
+// drawn this question; it must not uncover or answer it.
+function isSettling() {
+  return state.questionShownAt !== null && performance.now() - state.questionShownAt < RecallCard.SETTLE_MS;
+}
+
 function isRecalling() {
   return state.screen === 'quiz' && !el.quizRecall.classList.contains('hidden');
 }
@@ -2104,7 +2110,7 @@ function isRecalling() {
 // Recall-first: the learner has tried, so show the choices. The answer time is
 // taken here, since it measures recall rather than picking from a list.
 function revealChoices() {
-  if (!isRecalling()) return;
+  if (!isRecalling() || isSettling()) return;
   const now = performance.now();
   state.recallMs = state.questionShownAt === null ? null : now - state.questionShownAt;
   state.revealedAt = now;
@@ -2436,7 +2442,7 @@ function renderQuestion() {
       btn.dataset.reading = option;
       // The choices appear where 見る was, so ignore the second half of a double tap.
       btn.addEventListener('click', () => {
-        if (performance.now() - state.revealedAt < 300) return;
+        if (isSettling() || performance.now() - state.revealedAt < 300) return;
         handleAnswer(option, btn);
       });
       el.quizOptions.appendChild(btn);
@@ -2661,10 +2667,15 @@ document.addEventListener('keydown', (e) => {
   // checked before arrow-nav so → advances rather than moving focus.
   if (state.screen === 'quiz' && (state.awaitingContinue || state.autoAdvancing)) {
     if (e.key === '0') { el.btnQuit.click(); return; }
+    // Enter/Space on a button reached with the keyboard (Quit, Settings, an
+    // example sentence) is that button's own click. :focus-visible leaves out
+    // one that only kept the focus from a tap.
+    if (e.key !== 'ArrowRight' && document.activeElement?.matches('button:enabled:focus-visible')
+      && document.activeElement !== el.quizContinue) return;
     if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar' || e.key === 'ArrowRight') {
       e.preventDefault();
       // A key still held down from choosing the answer must not skip it.
-      if (!(e.repeat && state.autoAdvancing)) continueQuiz();
+      if (!e.repeat) continueQuiz();
     }
     return;
   }
@@ -2675,7 +2686,8 @@ document.addEventListener('keydown', (e) => {
     const onQuit = document.activeElement === el.btnQuit && (e.key === 'Enter' || e.key === ' ');
     if (!onQuit && (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowRight')) {
       e.preventDefault();
-      revealChoices();
+      // Nor may one held down from skipping the last answer show these choices.
+      if (!e.repeat) revealChoices();
       return;
     }
     if (!ARROW_DELTAS[e.key]) return;
@@ -3033,7 +3045,9 @@ function renderExamples(q, force = false) {
     el.quizExamples.querySelectorAll('.ex-sentence').forEach((sentence, index) => {
       const example = examples[index];
       sentence.addEventListener('click', () => {
-        if (example?.sentence) AudioPlayer.speak(example.sentence.replace(/\./g, ''));
+        if (!example?.sentence) return;
+        holdRevealedAnswer(); // or auto-advance would cut the sentence off
+        AudioPlayer.speak(example.sentence.replace(/\./g, ''));
       });
     });
     return;
@@ -3239,9 +3253,9 @@ function continueQuiz() {
   if (state.awaitingContinue || state.autoAdvancing) advanceQuestion();
 }
 
-// Opening Settings on a revealed answer stops it from moving on by itself: the
-// next question would appear behind the dialog, even after 自動で次へ is
-// switched off there. つづける moves on instead.
+// Opening Settings or playing an example sentence on a revealed answer stops it
+// from moving on by itself: the next question would appear behind the dialog (even
+// after 自動で次へ is switched off there), or cut the sentence off. つづける moves on instead.
 function holdRevealedAnswer() {
   if (state.screen !== 'quiz' || !state.lastAnswer || state.awaitingContinue) return;
   clearTimeout(state.advanceTimer);
