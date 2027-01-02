@@ -152,6 +152,29 @@
     </form>
     <ul id="search-results" class="search-results hidden"></ul>
 
+    <section class="today-card" aria-labelledby="today-heading">
+      <div class="today-head">
+        <h3 id="today-heading">きょう<span>Today</span></h3>
+        <p class="today-time"><strong id="today-minutes">0</strong>分<span id="today-goal"></span></p>
+      </div>
+      <p id="today-note" class="today-note"></p>
+      <div id="today-steps" class="today-steps">
+        <button class="today-step" type="button" data-step="review"></button>
+        <button class="today-step" type="button" data-step="new"></button>
+        <button class="today-step" type="button" data-step="read"></button>
+      </div>
+      <div id="today-week" class="today-week" role="img"></div>
+      <details class="today-reminder">
+        <summary>毎日のお知らせ<span>Daily reminder</span></summary>
+        <p>カレンダーに毎日の予定を入れます<span>Adds a daily event to your calendar. To stop it, delete the event there.</span></p>
+        <label class="today-reminder-time">時間 <span>Time</span><input id="reminder-time" type="time" value="19:00" required></label>
+        <div class="settings-buttons">
+          <button id="btn-reminder-google" type="button" class="settings-install-btn">Google カレンダー<span>Android, web</span></button>
+          <button id="btn-reminder-ics" type="button" class="settings-install-btn">ほかのカレンダー<span>iPhone, Outlook (.ics)</span></button>
+        </div>
+      </details>
+    </section>
+
     <div class="mode-toggle" role="tablist">
       <button class="mode-btn active" data-mode="kanji"><span class="key-badge key-badge-corner shortcut-hint">K</span>漢字<span>Kanji</span></button>
       <button class="mode-btn" data-mode="word"><span class="key-badge key-badge-corner shortcut-hint">W</span>言葉<span>Words</span></button>
@@ -256,6 +279,7 @@
     <h2>おわり！</h2>
     <p id="summary-score" class="summary-score"></p>
     <p id="summary-grade-done" class="summary-grade-done hidden">この学年はぜんぶ出ました！<span>You have seen everything in this grade</span></p>
+    <p id="summary-plan-done" class="summary-grade-done hidden">きょうの分はおわり！<span>Today's plan is done</span></p>
     <div id="summary-missed" class="summary-missed"></div>
     <div id="summary-correct" class="summary-correct"></div>
     <div class="summary-actions">
@@ -287,6 +311,9 @@
 <script src="js/learning/distractors/strategies/WeightedDistractorStrategy.js"></script>
 <script src="js/learning/distractors/DistractorConfig.js"></script>
 <script src="js/learning/distractors/DistractorGenerator.js"></script>
+<script src="js/learning/plan/StudyTimer.js"></script>
+<script src="js/learning/plan/DailyPlan.js"></script>
+<script src="js/learning/plan/StudyReminder.js"></script>
 <script src="js/app.js"></script>
 <script>
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {

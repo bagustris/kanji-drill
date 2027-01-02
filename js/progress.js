@@ -8,12 +8,14 @@
 //                                      firstDay, weak, cleared, missDay, goodDays,
 //                                      recall: {seen, recalled, hinted}, gone} },
 //          hooks: { [kanji or word]: learner's own memory story },
-//          history: [isCorrect, ...] } (most recent last, capped length)
+//          history: [isCorrect, ...], (most recent last, capped length)
+//          days: { 'YYYY-MM-DD': { [step]: study time in ms } } }
 
 const ProgressManager = (() => {
   const STORAGE_KEY = 'kanji-drill-progress';
   const VERSION = 1;
   const HISTORY_LIMIT = 30;
+  const DAYS_LIMIT = 366;
   const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
   // Answer-latency samples kept per question, newest last. A short window
@@ -53,7 +55,7 @@ const ProgressManager = (() => {
   }
 
   function emptyProgress() {
-    return { version: VERSION, lastUpdated: null, grades: {}, questions: {}, hooks: {}, history: [] };
+    return { version: VERSION, lastUpdated: null, grades: {}, questions: {}, hooks: {}, history: [], days: {} };
   }
 
   // Defensive shaping: older stored blobs may predate any of these keys, so
@@ -67,6 +69,7 @@ const ProgressManager = (() => {
       questions: parsed.questions || {},
       hooks: parsed.hooks || {},
       history: parsed.history || [],
+      days: parsed.days || {},
     };
   }
 
@@ -514,6 +517,82 @@ const ProgressManager = (() => {
       .length;
   }
 
+  // Study time. Days are keyed by the learner's own calendar, and sort as text.
+  function studyDayKey(date = new Date()) {
+    const two = (n) => String(n).padStart(2, '0');
+    return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
+  }
+
+  // `times`: { [step]: ms } (StudyTimer.take()).
+  function addStudyTime(times) {
+    const added = Object.entries(times).filter(([, ms]) => ms > 0);
+    if (added.length === 0) return;
+    const progress = load();
+    const key = studyDayKey();
+    const day = progress.days[key] || {};
+    added.forEach(([step, ms]) => { day[step] = (day[step] || 0) + Math.round(ms); });
+    progress.days[key] = day;
+    Object.keys(progress.days).sort().slice(0, -DAYS_LIMIT).forEach((old) => delete progress.days[old]);
+    save(progress);
+  }
+
+  // The last `count` days, oldest first and today last:
+  // { date, ms (the whole day), steps: { [step]: ms } }.
+  function getStudyDays(count) {
+    const { days } = readSnapshot();
+    return Array.from({ length: count }, (_, i) => {
+      const date = new Date();
+      date.setHours(12, 0, 0, 0); // noon: never skips or repeats a day when clocks change
+      date.setDate(date.getDate() - (count - 1 - i));
+      const steps = { ...days[studyDayKey(date)] };
+      return { date, steps, ms: Object.values(steps).reduce((sum, ms) => sum + ms, 0) };
+    });
+  }
+
+  // Everything this mode has answered at least once, in any grade.
+  function getSeenTexts(mode) {
+    const idPrefix = new RegExp(`^${MODE_PREFIX[mode] || 'grade'}\\d+:`);
+    return Object.entries(readSnapshot().questions)
+      .filter(([id, stat]) => stat.seen > 0 && idPrefix.test(id))
+      .map(([id]) => id.slice(id.indexOf(':') + 1));
+  }
+
+  function wasSeenToday(id) {
+    const lastSeen = getLastSeen(id);
+    return Boolean(lastSeen) && new Date(lastSeen).toDateString() === dayKey();
+  }
+
+  // Due today, not counting what was met for the first time today: a new kanji
+  // just missed is still being learned.
+  function isOldDue(id) {
+    const stats = readSnapshot().questions[id];
+    return Boolean(stats) && !stats.gone && stats.firstDay !== dayKey() && isDue(stats);
+  }
+
+  function getOldDueCount(mode) {
+    const idPrefix = new RegExp(`^${MODE_PREFIX[mode] || 'grade'}\\d+:`);
+    return Object.keys(readSnapshot().questions).filter((id) => idPrefix.test(id) && isOldDue(id)).length;
+  }
+
+  // The grade to take new questions from: the one where something new was met most
+  // recently (most seen on a tie), else the next unfinished one, else any. null
+  // when everything has been seen. Needs setTotalQuestions().
+  function getNextNewGrade(mode) {
+    const grades = Object.keys(totalQuestionsByGradeKey)
+      .filter((key) => key.replace(/\d+$/, '') === (MODE_PREFIX[mode] || 'grade'))
+      .map((key) => Number(key.match(/\d+$/)[0])).sort((a, b) => a - b);
+    const newest = {};
+    Object.entries(readSnapshot().questions).forEach(([id, stat]) => {
+      const key = id.slice(0, id.indexOf(':'));
+      if (stat.seen > 0) newest[key] = Math.max(newest[key] || 0, Date.parse(stat.firstDay) || 0);
+    });
+    const at = (grade) => newest[gradeKey(mode, grade)];
+    const current = grades.filter((grade) => at(grade) !== undefined)
+      .sort((a, b) => at(b) - at(a) || getSeenTotal(mode, b) - getSeenTotal(mode, a))[0] ?? 0;
+    const unfinished = grades.filter((grade) => getSeenTotal(mode, grade) < getTotalQuestions(mode, grade));
+    return unfinished.find((grade) => grade >= current) ?? unfinished[0] ?? null;
+  }
+
   // How many of this mode's questions are due today, in any grade.
   function getDueCount(mode) {
     const endOfToday = new Date().setHours(24, 0, 0, 0);
@@ -655,6 +734,7 @@ const ProgressManager = (() => {
     })),
     hooks: optional(mapOf(isString)),
     history: optional(listOf(isBoolean)),
+    days: optional(mapOf(mapOf(isCount))),
   });
 
   const backup = {
@@ -697,6 +777,13 @@ const ProgressManager = (() => {
     getLeechCount,
     isDue: (stats) => isDue(stats),
     getDueCount,
+    isOldDue,
+    getOldDueCount,
+    getSeenTexts,
+    wasSeenToday,
+    getNextNewGrade,
+    addStudyTime,
+    getStudyDays,
     getGradeStats,
     getGradeStatus,
     getOverallStats,

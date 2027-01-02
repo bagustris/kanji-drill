@@ -747,6 +747,78 @@ html, body {
   outline-offset: 2px;
 }
 
+/* Daily plan (きょう): time today, three steps, the last week, a reminder. */
+.today-card {
+  margin: 1rem 0;
+  padding: 1rem 1.1rem;
+  text-align: left;
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.today-head { display: flex; justify-content: space-between; align-items: flex-start; }
+.today-head h3 { margin: 0; font-size: 1.1rem; }
+.today-time { margin: 0; text-align: right; }
+.today-time strong { margin-right: 0.15rem; font-size: 1.5rem; font-variant-numeric: tabular-nums; }
+.today-head span, .today-label span, .today-reminder span {
+  display: block;
+  font-size: 0.7rem;
+  font-weight: normal;
+  color: var(--muted);
+}
+.today-note { margin: 0.4rem 0 0.7rem; font-size: 0.85rem; color: var(--muted); }
+
+.today-steps { display: flex; flex-direction: column; gap: 0.5rem; }
+.today-step {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  width: 100%;
+  padding: 0.6rem 0.8rem;
+  font: inherit;
+  text-align: left;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+.today-step.next { border-color: var(--accent); }
+.today-step:disabled { cursor: default; opacity: 0.6; }
+.today-step:hover:enabled, .today-step:focus-visible { border-color: var(--accent); }
+.today-step:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.today-mark {
+  flex: none;
+  width: 1.5rem;
+  height: 1.5rem;
+  line-height: 1.5rem;
+  font-size: 0.8rem;
+  text-align: center;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 50%;
+}
+.today-step.next .today-mark { color: #fff; background: var(--accent); border-color: var(--accent); }
+.today-step.done .today-mark { color: #fff; background: var(--correct); border-color: var(--correct); }
+.today-label { flex: 1; font-weight: bold; }
+.today-amount { font-size: 0.8rem; color: var(--muted); text-align: right; }
+
+.today-week { display: flex; gap: 0.4rem; margin-top: 0.9rem; }
+.today-day { flex: 1; font-size: 0.7rem; text-align: center; color: var(--muted); }
+.today-day:last-child { font-weight: bold; color: var(--fg); }
+.today-track { display: flex; align-items: flex-end; height: 2.2rem; margin-bottom: 0.2rem; background: var(--bg); border-radius: 4px; overflow: hidden; }
+.today-bar { width: 100%; background: var(--correct); }
+
+.today-reminder { margin-top: 0.8rem; font-size: 0.9rem; }
+.today-reminder summary { cursor: pointer; color: var(--muted); }
+.today-reminder summary span { display: inline; margin-left: 0.4rem; }
+/* Two long labels side by side: the translation goes under each. */
+.today-reminder .settings-install-btn { flex: 1 1 0; display: block; padding-inline: 0.5rem; font-size: 0.85rem; }
+.today-reminder p { margin: 0.6rem 0; }
+.today-reminder-time { display: flex; align-items: center; gap: 0.4rem; margin-bottom: 0.7rem; }
+.today-reminder-time input { margin-left: auto; padding: 0.4rem; font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--border); border-radius: 8px; }
+
 /* RecommendationEngine's single "what to do next" nudge, shown above the
    grade grid — clicking it just clicks the button it's pointing at (see the
    listener in app.js), so it never duplicates that button's own state. */

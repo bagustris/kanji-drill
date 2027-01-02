@@ -13,6 +13,13 @@ The version shown in the app's Settings → About panel is read from the latest
 entry below (see `loadAppVersion()` in `js/app.js`), so this file is the single
 source of truth for the app version.
 
+## [Unreleased]
+
+### Added
+- きょう card on the home screen: a daily plan of about 15 minutes (review, 5 new
+  kanji, reading), the minutes studied today and the last 7 days.
+- 毎日のお知らせ: adds a daily reminder to your calendar.
+
 ## [2027-01-02.1]
 
 ### Added

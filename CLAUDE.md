@@ -27,6 +27,7 @@ python3 -m http.server 8000
 node js/learning/distractors/__tests__/run-tests.js
 node js/learning/review/__tests__/run-tests.js
 node js/learning/recall/__tests__/run-tests.js
+node js/learning/plan/__tests__/run-tests.js
 node js/__tests__/progress-tests.js
 node js/__tests__/backup-tests.js
 node js/__tests__/app-tests.js
@@ -66,6 +67,7 @@ js/backup.js           Backup — backup file format and safe replacing of recor
 js/learning/           Adaptive Learning Engine (question ordering) — see below
 js/learning/review/    ReviewScheduler — spaced-repetition intervals — see below
 js/learning/recall/    RecallCard, RecallPrompt — cards without choices — see below
+js/learning/plan/      StudyTimer, DailyPlan, StudyReminder — the きょう card — see below
 js/learning/distractors/  Adaptive Distractor Generator (wrong-answer choice) — see below
 js/app.js              Screen navigation, quiz flow, keyboard/arrow nav, DOM wiring
 vendor/kanji-data/kanji/kyoiku-gradeN.json      Kanji + reading pool per grade (1-9), mode = "kanji"
@@ -161,6 +163,17 @@ they reuse; `state.mode` stays the real one, because progress is keyed by it).
 - `recordLearnAnswer(…, { recall: true, hinted })` keeps recall totals
   (`recallAnswered`/`recallCorrect`) out of `answered`/`correct` and `history`.
   Use `practised` where "has worked on this grade" is meant.
+
+### Daily plan (`js/learning/plan/`)
+
+The きょう card. All three modules are pure; `app.js` feeds them (`planNumbers()`, `startPlanStep()`).
+
+- `studyStep()` names what the time on screen counts for, null for nothing (home, summary, Settings open). `updateStudyTimer()` must run
+  whenever that changes; `showScreen()`, Settings and `visibilitychange` do it. Time is saved there and about once a
+  minute, because each save writes the whole progress record (`days`, by local `YYYY-MM-DD`).
+- A plan round is a normal session with `state.planStep` set, and `state.roundLimit` where the round size
+  isn't the setting. Anything else that fills `state` for a round must reset both, as `openLookup()` does.
+- "Review" means due and first met before today (`isOldDue()`), so missing a new kanji doesn't reopen step 1.
 
 ### Adaptive Distractor Generator (`js/learning/distractors/`)
 

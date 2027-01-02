@@ -36,6 +36,7 @@ P.recordLearnAnswer('meaning', 1, '山', 'hard', { recall: true, hinted: true })
 P.recordLearnAnswer('kanji', 1, '川', 'again', { recall: true });
 P.markRemoved('word', 2, ['人口']);
 P.setHook('川', 'three "streams"');
+P.addStudyTime({ review: 90000, other: 10 });
 S.set('roundSize', 'all');
 const before = saved();
 const text = Backup.create(stores, new Date(2026, 11, 30, 23, 59));

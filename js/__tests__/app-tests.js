@@ -88,7 +88,8 @@ const choices = (app, grade, kanji) => app.run(`loadData('kanji', ${grade}).then
   assert.equal(grade.run('unseenLeft()'), null);
   console.log('continue-a-grade test passed');
 
-  // もう一回: the same questions without the in-round repeats, and nothing recorded.
+  // もう一回: the same questions without the in-round repeats, and nothing recorded
+  // but the time spent.
   const again = loadApp();
   await again.run("loadData('kanji', 1).then((items) => { state.mode = 'kanji'; state.itemList = items; startRound(); })");
   const play = () => again.run(`while (state.screen === 'quiz') {
@@ -97,17 +98,49 @@ const choices = (app, grade, kanji) => app.run(`loadData('kanji', ${grade}).then
     advanceQuestion();
   }`);
   const asked = () => again.run("state.questions.filter((q) => !q.isRetry).map((q) => q.text + q.correctReading).sort().join()");
-  const saved = () => again.run("localStorage.getItem('kanji-drill-progress')");
+  const choicesAsked = () => again.run("state.questions.filter((q) => !q.isRetry).map((q) => q.text + [...q.options].sort()).sort().join('|')");
+  const saved = () => again.run(`(() => {
+    const { days, lastUpdated, ...answers } = JSON.parse(localStorage.getItem('kanji-drill-progress'));
+    return JSON.stringify(answers);
+  })()`);
   play();
-  const [questions, progress] = [asked(), saved()];
+  const [questions, options, progress] = [asked(), choicesAsked(), saved()];
   assert.ok(progress.includes('"seen":1'));
   again.run('replayRound()');
+  assert.equal(again.run('studyStep()'), 'other', 'the time still counts');
   assert.equal(again.run('state.questions.length'), 10);
   play();
   assert.equal(asked(), questions);
+  assert.equal(choicesAsked(), options, 'with the same choices');
   assert.equal(saved(), progress);
   assert.equal(again.run('state.score'), 9);
   again.run('startRound()');
   assert.equal(again.run('state.isReplay'), false);
   console.log('try-again test passed');
+
+  // Daily plan: new kanji go on with the next grade when one runs out, and the
+  // results don't count as study time.
+  const plan = loadApp();
+  await plan.run(`loadData('kanji', 1).then((items) => {
+    [[1, 80], [2, 160]].forEach(([grade, total]) => ProgressManager.setTotalQuestions('kanji', grade, total));
+    items.slice(0, 78).forEach((e) => ProgressManager.recordAnswer('kanji', 1, e.kanji, true, null, 1000));
+    return startPlanStep('new');
+  })`);
+  assert.deepEqual([...plan.run('[state.grade, state.questions.length, studyStep()]')], [1, 2, 'new']);
+  plan.run(`while (state.screen === 'quiz') {
+    state.questionShownAt = 0;
+    gradeCard('good');
+  }`);
+  assert.equal(plan.run('state.screen'), 'summary');
+  assert.equal(plan.run('studyStep()'), null);
+  await plan.run('continueRound()');
+  assert.deepEqual([...plan.run('[state.screen, state.grade, state.questions.length]')], ['quiz', 2, 5]);
+
+  // Going home while the next step is still loading cancels it.
+  plan.run("showScreen('summary')");
+  const loading = plan.run("startPlanStep('new')");
+  plan.run("showScreen('home')");
+  await loading;
+  assert.equal(plan.run('state.screen'), 'home');
+  console.log('daily plan round test passed');
 })().catch((err) => { console.error(err); process.exitCode = 1; });
