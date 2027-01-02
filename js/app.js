@@ -3311,9 +3311,9 @@ function unseenLeft() {
 // how many unseen questions are left.
 function renderContinueRound() {
   const left = unseenLeft();
-  el.btnNextRoundLabel.innerHTML = left > 0
-    ? `つづける（のこり ${left}）<span>Continue, ${left} left in this grade</span>`
-    : 'つづける<span>Next round</span>';
+  const english = document.createElement('span');
+  english.textContent = left > 0 ? `Continue, ${left} left in this grade` : 'Next round';
+  el.btnNextRoundLabel.replaceChildren(left > 0 ? `つづける（のこり ${left}）` : 'つづける', english);
   el.summaryGradeDone.classList.toggle('hidden', left !== 0);
 }
 
