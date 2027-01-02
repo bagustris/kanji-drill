@@ -19,6 +19,10 @@ source of truth for the app version.
 - きょう card on the home screen: a daily plan of about 15 minutes (review, 5 new
   kanji, reading), the minutes studied today and the last 7 days.
 - 毎日のお知らせ: adds a daily reminder to your calendar.
+
+## [2027-01-02.1]
+
+### Added
 - After a round, つづける shows how many questions of the grade are left and goes
   on with them. Once all have been seen, the summary says so.
 - もう一回 now repeats the same questions, as practice that isn't recorded. It
