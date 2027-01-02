@@ -158,11 +158,15 @@
         <p class="today-time"><strong id="today-minutes">0</strong>分<span id="today-goal"></span></p>
       </div>
       <p id="today-note" class="today-note"></p>
-      <div id="today-steps" class="today-steps">
-        <button class="today-step" type="button" data-step="review"></button>
-        <button class="today-step" type="button" data-step="new"></button>
-        <button class="today-step" type="button" data-step="read"></button>
-      </div>
+      <p id="today-result" class="today-result hidden"></p>
+      <details id="today-plan" class="today-plan" open>
+        <summary>ステップを見る<span>Show steps</span></summary>
+        <div class="today-steps">
+          <button class="today-step" type="button" data-step="review"></button>
+          <button class="today-step" type="button" data-step="new"></button>
+          <button class="today-step" type="button" data-step="read"></button>
+        </div>
+      </details>
       <div id="today-week" class="today-week" role="img"></div>
       <details class="today-reminder">
         <summary>毎日のお知らせ<span>Daily reminder</span></summary>

@@ -13,6 +13,18 @@ The version shown in the app's Settings → About panel is read from the latest
 entry below (see `loadAppVersion()` in `js/app.js`), so this file is the single
 source of truth for the app version.
 
+## [Unreleased]
+
+### Added
+- The きょう card shows what you did today: new kanji, kanji reviewed,
+  words and sentences, and says when you reach 15 minutes.
+
+### Changed
+- Ordinary Words and Sentences rounds count for the plan's reading step.
+- Once the daily plan is done, its steps fold away under ステップを見る.
+- With Study mode set to まなぶ, the plan's review step hides the answer until you
+  ask for it (思い出す).
+
 ## [2027-01-02.2]
 
 ### Added

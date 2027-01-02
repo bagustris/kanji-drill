@@ -136,6 +136,11 @@ const choices = (app, grade, kanji) => app.run(`loadData('kanji', ${grade}).then
   await plan.run('continueRound()');
   assert.deepEqual([...plan.run('[state.screen, state.grade, state.questions.length]')], ['quiz', 2, 5]);
 
+  // Ordinary rounds count for the plan too.
+  const counted = (mode, isReview) => plan.run(`state.planStep = null; state.mode = '${mode}'; state.isReview = ${isReview}; studyStep()`);
+  assert.deepEqual([counted('word', false), counted('word', true), counted('sentence', false)], ['read', 'read', 'read']);
+  assert.deepEqual([counted('kanji', true), counted('kanji', false), counted('reverse', false)], ['review', 'other', 'other']);
+
   // Going home while the next step is still loading cancels it.
   plan.run("showScreen('summary')");
   const loading = plan.run("startPlanStep('new')");

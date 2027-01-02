@@ -562,6 +562,15 @@ const ProgressManager = (() => {
     return Boolean(lastSeen) && new Date(lastSeen).toDateString() === dayKey();
   }
 
+  // How many different items were answered today in any of these modes, in any
+  // grade. A word practised for both its reading and its meaning counts once.
+  function getSeenTodayCount(...modes) {
+    const idPrefix = new RegExp(`^(?:${modes.map((mode) => MODE_PREFIX[mode]).join('|')})(?=\\d+:)`);
+    return new Set(Object.keys(readSnapshot().questions)
+      .filter((id) => idPrefix.test(id) && wasSeenToday(id))
+      .map((id) => id.replace(idPrefix, ''))).size;
+  }
+
   // Due today, not counting what was met for the first time today: a new kanji
   // just missed is still being learned.
   function isOldDue(id) {
@@ -781,6 +790,7 @@ const ProgressManager = (() => {
     getOldDueCount,
     getSeenTexts,
     wasSeenToday,
+    getSeenTodayCount,
     getNextNewGrade,
     addStudyTime,
     getStudyDays,
