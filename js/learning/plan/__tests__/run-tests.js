@@ -57,9 +57,11 @@ const MIN = 60 * 1000;
 
 {
   const url = 'https://example.org/kanji/';
-  const ics = StudyReminder.ics('19:05', url, new Date(2026, 11, 31, 8, 0));
+  const now = new Date(2026, 11, 31, 8, 0);
+  const ics = StudyReminder.ics('19:05', url, now);
   assert.match(ics, /\r\nDTSTART:20261231T190500\r\nDTEND:20261231T192000\r\nRRULE:FREQ=DAILY\r\n/);
-  assert.match(ics, /\r\nDTSTAMP:\d{8}T\d{6}Z\r\n/);
+  const stamp = /\r\nDTSTAMP:(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z\r\n/.exec(ics).slice(1).map(Number);
+  assert.equal(Date.UTC(stamp[0], stamp[1] - 1, ...stamp.slice(2)), now.getTime(), 'stamped in UTC');
   assert.ok(ics.endsWith('END:VCALENDAR\r\n'));
   assert.ok(ics.split('\r\n').every((line) => Buffer.byteLength(line) <= 75), 'no line needs folding');
   assert.match(StudyReminder.ics('19:05', url, new Date(2026, 11, 31, 20, 0)), /DTSTART:20270101T190500/, 'past: from tomorrow');

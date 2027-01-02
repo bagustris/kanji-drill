@@ -98,17 +98,20 @@ const choices = (app, grade, kanji) => app.run(`loadData('kanji', ${grade}).then
     advanceQuestion();
   }`);
   const asked = () => again.run("state.questions.filter((q) => !q.isRetry).map((q) => q.text + q.correctReading).sort().join()");
+  const choicesAsked = () => again.run("state.questions.filter((q) => !q.isRetry).map((q) => q.text + [...q.options].sort()).sort().join('|')");
   const saved = () => again.run(`(() => {
     const { days, lastUpdated, ...answers } = JSON.parse(localStorage.getItem('kanji-drill-progress'));
     return JSON.stringify(answers);
   })()`);
   play();
-  const [questions, progress] = [asked(), saved()];
+  const [questions, options, progress] = [asked(), choicesAsked(), saved()];
   assert.ok(progress.includes('"seen":1'));
   again.run('replayRound()');
+  assert.equal(again.run('studyStep()'), 'other', 'the time still counts');
   assert.equal(again.run('state.questions.length'), 10);
   play();
   assert.equal(asked(), questions);
+  assert.equal(choicesAsked(), options, 'with the same choices');
   assert.equal(saved(), progress);
   assert.equal(again.run('state.score'), 9);
   again.run('startRound()');
@@ -132,5 +135,12 @@ const choices = (app, grade, kanji) => app.run(`loadData('kanji', ${grade}).then
   assert.equal(plan.run('studyStep()'), null);
   await plan.run('continueRound()');
   assert.deepEqual([...plan.run('[state.screen, state.grade, state.questions.length]')], ['quiz', 2, 5]);
+
+  // Going home while the next step is still loading cancels it.
+  plan.run("showScreen('summary')");
+  const loading = plan.run("startPlanStep('new')");
+  plan.run("showScreen('home')");
+  await loading;
+  assert.equal(plan.run('state.screen'), 'home');
   console.log('daily plan round test passed');
 })().catch((err) => { console.error(err); process.exitCode = 1; });

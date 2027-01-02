@@ -325,7 +325,7 @@ const SAVE_TIME_EVERY_MS = 60 * 1000;
 
 // Which step the time on screen counts for; null when nothing is being studied.
 function studyStep() {
-  if (document.hidden || state.screen !== 'quiz') return null;
+  if (document.hidden || state.screen !== 'quiz' || isSettingsOpen()) return null;
   if (state.planStep) return state.planStep;
   return state.isReview && state.mode === 'kanji' ? 'review' : 'other';
 }
@@ -586,12 +586,14 @@ function openSettings() {
   el.settingsOverlay.classList.remove('hidden');
   renderInstallRow();
   el.btnSettingsClose.focus();
+  updateStudyTimer();
   syncHistory();
 }
 
 function closeSettings() {
   el.settingsOverlay.classList.add('hidden');
   el.btnSettings.focus();
+  updateStudyTimer();
   syncHistory();
 }
 
@@ -916,6 +918,8 @@ function showScreen(name) {
   // screen when the user quits mid-quiz or lands on the summary (renderQuestion
   // handles the question-to-question case).
   AudioPlayer.stop();
+  // Going home cancels a round or lookup that is still loading.
+  if (name === 'home') lookupGen++;
   // Leaving the quiz screen mid-reveal (quit, or the summary) must clear any
   // pending auto-advance timer and the manual-continue state so neither fires
   // against the next screen.
