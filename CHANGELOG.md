@@ -13,13 +13,24 @@ The version shown in the app's Settings → About panel is read from the latest
 entry below (see `loadAppVersion()` in `js/app.js`), so this file is the single
 source of truth for the app version.
 
+## [Unreleased]
+
+### Added
+- きょう: in a long review or reading round, a bar offers the next step once the
+  step's 6 or 4 minutes are reached. Keep answering to stay.
+
+### Fixed
+- きょう: Read no longer returns to the home screen again and again when your kanji are
+  in no word of their grade. It looks in all grades, and says so if there are none.
+- Study time around midnight counts for the day it was spent on, and an open home
+  screen starts the new day by itself.
+- The calendar reminder keeps the time you asked for when the clocks change.
+
 ## [2027-01-02.4]
 
 ### Added
 - A bar at the top when answers can't be saved (storage full or blocked), with a
   button to save a backup, and one on the home screen when a new version is ready.
-- きょう: in a long review or reading round, a bar offers the next step once the
-  step's 6 or 4 minutes are reached. Keep answering to stay.
 
 ### Fixed
 - Progress is no longer lost when the app is open in several tabs, when one of them
@@ -30,11 +41,6 @@ source of truth for the app version.
   start after a reset in another tab.
 - A backup holds what a closed tab left unsaved, and nothing twice.
 - A backup with a date that doesn't exist is refused.
-- きょう: Read no longer returns to the home screen again and again when your kanji are
-  in no word of their grade. It looks in all grades, and says so if there are none.
-- Study time around midnight counts for the day it was spent on, and an open home
-  screen starts the new day by itself.
-- The calendar reminder keeps the time you asked for when the clocks change.
 
 ## [2027-01-02.3]
 
