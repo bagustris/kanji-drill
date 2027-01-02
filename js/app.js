@@ -326,9 +326,11 @@ const studyTimer = StudyTimer.create();
 const SAVE_TIME_EVERY_MS = 60 * 1000;
 
 // Which step the time on screen counts for; null when nothing is being studied.
+// Ordinary rounds count too: what was practised matters, not the button pressed.
 function studyStep() {
   if (document.hidden || state.screen !== 'quiz' || isSettingsOpen()) return null;
   if (state.planStep) return state.planStep;
+  if (['word', 'sentence'].includes(baseMode(state.mode))) return 'read';
   return state.isReview && state.mode === 'kanji' ? 'review' : 'other';
 }
 
@@ -374,7 +376,7 @@ function renderToday() {
   const amount = {
     review: numbers.due > 0 ? `${numbers.due}問・${goal(numbers.reviewMs, DailyPlan.GOALS.reviewMs)}` : 'なし None due',
     new: numbers.newLeft ? `${Math.min(numbers.newToday, DailyPlan.GOALS.newKanji)} / ${DailyPlan.GOALS.newKanji}字` : 'ぜんぶ見ました All seen',
-    read: numbers.known ? goal(numbers.readMs, DailyPlan.GOALS.readMs) : '漢字のあとで After some kanji',
+    read: numbers.known || numbers.readMs > 0 ? goal(numbers.readMs, DailyPlan.GOALS.readMs) : '漢字のあとで After some kanji',
   };
   const span = (className, text) => {
     const node = document.createElement('span');
@@ -406,6 +408,7 @@ function renderToday() {
     ['新しい漢字', 'new kanji', numbers.newToday],
     ['ふくしゅう', 'reviewed', ProgressManager.getSeenTodayCount('kanji') - numbers.newToday],
     ['言葉', 'words', ProgressManager.getSeenTodayCount('word')],
+    ['文', 'sentences', ProgressManager.getSeenTodayCount('sentence')],
   ].filter(([, , count]) => count > 0);
   el.todayResult.classList.toggle('hidden', results.length === 0);
   el.todayResult.replaceChildren(
@@ -419,6 +422,9 @@ function renderToday() {
   el.todayGoal.textContent = `めやす ${minutes(DailyPlan.TOTAL_MS)}分 / goal ${minutes(DailyPlan.TOTAL_MS)} min`;
   const missed = week[5].ms === 0 && week.slice(0, 5).some((day) => day.ms > 0);
   el.todayNote.textContent = next === null ? 'きょうの分はおわり！ Today\'s plan is done'
+    : today.ms >= DailyPlan.TOTAL_MS ? (numbers.due > 0
+      ? `${minutes(DailyPlan.TOTAL_MS)}分できました！ふくしゅうはあと${numbers.due}問 ${minutes(DailyPlan.TOTAL_MS)} minutes reached, reviews left: ${numbers.due}`
+      : `${minutes(DailyPlan.TOTAL_MS)}分できました！ ${minutes(DailyPlan.TOTAL_MS)} minutes reached`)
     : today.ms > 0 ? 'その調子！ Keep going'
     : missed ? 'きのうはお休みでした。きょうは少しだけでも No study yesterday. Even a little today helps'
     : 'きょうはまだです Not started today';
