@@ -11,7 +11,7 @@
 //          history: [isCorrect, ...] } (most recent last, capped length)
 // Study time has its own entry, which versions from before it existed can't drop:
 //        { days: { 'YYYY-MM-DD': { [step]: study time in ms } },
-//          resets: { all or [gradeKey]: id of the last restore or reset } }
+//          resets: { all or [gradeKey]: time of the last restore or reset } }
 // load() and the backup file give both as one record, with `days` in it.
 //
 // Saving: see "Saving" below. Never write these entries any other way.
@@ -82,15 +82,22 @@ const ProgressManager = (() => {
 
   const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 
+  // Only what would make every reader fail. Anything else is left to the defaults
+  // above, because setting a record aside takes the learner's progress off the screen.
+  const isMap = (value) => !value || (isObject(value) && Object.values(value).every(isObject));
+  const isUsableProgress = ({ questions, grades, days, hooks, history }) => [questions, grades, days].every(isMap)
+    && (!hooks || isObject(hooks)) && (!history || Array.isArray(history));
+  const isUsableDays = ({ days, resets }) => isMap(days) && (!resets || isObject(resets));
+
   // One stored entry: { record }, or { record: null } when there is none, or
   // { record: null, damaged: text } when it isn't what this app writes. Throws when
   // storage can't be read, which must never be mistaken for "nothing saved yet".
-  function readEntry(key) {
+  function readEntry(key, isUsable) {
     const raw = localStorage.getItem(key);
     if (!raw) return { record: null };
     try {
       const record = JSON.parse(raw);
-      if (isObject(record)) return { record };
+      if (isObject(record) && isUsable(record)) return { record };
     } catch {
       // Not JSON: damaged, like JSON of the wrong kind.
     }
@@ -107,8 +114,8 @@ const ProgressManager = (() => {
   // What is in storage, as one record. Days inside the progress entry come from a
   // version that kept them there; commit() moves them, so they are added only once.
   function readStored() {
-    const main = readEntry(STORAGE_KEY);
-    const side = readEntry(DAYS_KEY);
+    const main = readEntry(STORAGE_KEY, isUsableProgress);
+    const side = readEntry(DAYS_KEY, isUsableDays);
     const record = normalize(main.record || {});
     const oldDays = record.days;
     record.days = {};
@@ -138,13 +145,15 @@ const ProgressManager = (() => {
   let operationTime = null;
   const now = () => operationTime ?? Date.now();
 
-  // A restore or reset puts an id in `resets`. An operation made before it, in any
-  // tab, still carries the older id and is dropped instead of bringing data back.
-  function applyOperation(record, { type, args, at, id, scope, resets }) {
-    if (resets && (resets.all !== record.resets.all || (scope && resets[scope] !== record.resets[scope]))) return;
+  // A restore or reset notes its time in `resets`. An operation made before it, in any
+  // tab, is dropped instead of bringing data back. A time still to come means that the
+  // device clock was ahead then, and says nothing.
+  function applyOperation(record, { type, args, at, scope }) {
+    const isReset = (time) => time > at && time <= Date.now();
+    if (isReset(record.resets.all) || isReset(record.resets[scope])) return;
     operationTime = at;
     try {
-      OPERATIONS[type](record, args, id);
+      OPERATIONS[type](record, args);
     } finally {
       operationTime = null;
     }
@@ -153,12 +162,7 @@ const ProgressManager = (() => {
   function change(type, args, scope = null) {
     const record = readSnapshot();
     operationCount += 1;
-    const { resets } = record;
-    const operation = {
-      type, args, scope, at: Date.now(), id: `${TAB}-${operationCount}`,
-      // Unknown while storage can't be read: then it is applied in any case.
-      resets: record.unread ? null : { all: resets.all, ...(scope && { [scope]: resets[scope] }) },
-    };
+    const operation = { type, args, scope, at: Date.now(), id: `${TAB}-${operationCount}` };
     pending.push(operation);
     applyOperation(record, operation);
     seenByGrade = null;
@@ -193,7 +197,7 @@ const ProgressManager = (() => {
       const key = localStorage.key(i);
       if (key?.startsWith(UNSAVED_PREFIX) && !(key in handedOver)) {
         try {
-          left[key] = JSON.parse(localStorage.getItem(key)).filter(({ type }) => type in OPERATIONS);
+          left[key] = JSON.parse(localStorage.getItem(key)).filter(({ type, at }) => type in OPERATIONS && Number.isFinite(at));
         } catch {
           left[key] = [];
         }
@@ -245,7 +249,7 @@ const ProgressManager = (() => {
           return false;
         }
       });
-      const operations = [...usable, ...pending];
+      const operations = [...usable, ...pending].sort((a, b) => a.at - b.at);
       const touches = (types) => hasOldDays || operations.some(({ type }) => types(type));
       const entries = [];
       operations.forEach((operation) => applyOperation(record, operation));
@@ -277,19 +281,20 @@ const ProgressManager = (() => {
   // A page being closed may not get the lock in time. What is still pending goes to
   // a new entry, which needs no lock; the next commit(), here or in any other tab,
   // takes it from there. An entry never changes, because another tab may have read it
-  // and be about to remove it.
+  // and be about to remove it. Returns false when closing now would lose something.
   function handOver() {
-    if (pending.length === 0) return;
+    if (pending.length === 0) return true;
     try {
       forgetTaken();
       const held = Object.values(handedOver).flat();
       const operations = pending.filter((operation) => !held.includes(operation));
-      if (operations.length === 0) return;
+      if (operations.length === 0) return true;
       const key = UNSAVED_PREFIX + operations[0].id;
       localStorage.setItem(key, JSON.stringify(operations));
       handedOver[key] = operations;
+      return true;
     } catch {
-      // Full or blocked: already reported by commit().
+      return false; // full or blocked
     }
   }
 
@@ -562,19 +567,19 @@ const ProgressManager = (() => {
   }
 
   function reset(mode, grade) {
-    change('reset', { gKey: gradeKey(mode, grade) });
+    change('reset', { gKey: gradeKey(mode, grade) }, gradeKey(mode, grade));
   }
 
   function resetAll() {
     change('resetAll', {});
   }
 
-  function applyReset(progress, { gKey }, id) {
+  function applyReset(progress, { gKey }) {
     delete progress.grades[gKey];
     Object.keys(progress.questions).forEach((qId) => {
       if (qId.startsWith(`${gKey}:`)) delete progress.questions[qId];
     });
-    progress.resets[gKey] = id;
+    progress.resets[gKey] = now();
   }
 
   // Words and sentences are sometimes removed from the data. Their history is
@@ -605,8 +610,8 @@ const ProgressManager = (() => {
       });
     },
     reset: applyReset,
-    resetAll(progress, args, id) {
-      Object.assign(progress, emptyProgress(), { resets: { all: id } });
+    resetAll(progress) {
+      Object.assign(progress, emptyProgress(), { resets: { all: now() } });
     },
     time(progress, { date, times }) {
       addDays(progress.days, { [date]: times });
@@ -975,17 +980,26 @@ const ProgressManager = (() => {
 
   const backup = {
     key: STORAGE_KEY,
-    read: load,
+    // Read again, because another tab may have saved a moment ago. Throws rather than
+    // giving out a record without the part that can't be read.
+    read() {
+      const known = snapshot;
+      forgetSnapshot();
+      if (readSnapshot().unread) {
+        if (!known || known.unread) throw new Error('保存した記録を読めません — The saved progress can\'t be read');
+        snapshot = known;
+      }
+      return load();
+    },
     isValid: isValidRecord,
     count: (record) => Object.values(record.questions).filter((stats) => stats.seen > 0).length,
     // Only through exclusively(), so that no tab is halfway through saving.
     write(record) {
       const { days, ...progress } = normalize(record);
-      operationCount += 1;
       const undoProgress = Backup.replaceRecord(STORAGE_KEY, progress);
       let undoDays;
       try {
-        undoDays = Backup.replaceRecord(DAYS_KEY, { days, resets: { all: `${TAB}-${operationCount}` } });
+        undoDays = Backup.replaceRecord(DAYS_KEY, { days, resets: { all: Date.now() } });
       } catch (err) {
         undoProgress();
         throw err;
@@ -1017,6 +1031,7 @@ const ProgressManager = (() => {
     handOver,
     retry: requestCommit,
     isUnsaved: () => failing,
+    isUnreadable: () => Boolean(readSnapshot().unread),
     recordAnswer,
     recordLearnAnswer,
     reset,

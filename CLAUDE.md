@@ -305,7 +305,7 @@ tracking" / data section before assuming a reading is wrong.
 
 - `kanji-drill-progress` — per-question stats, per-grade totals, answer
   history, per-question confusion counts (used by both engines above).
-- `kanji-drill-days` — study time by day, and the ids of the last restore and resets.
+- `kanji-drill-days` — study time by day, and the times of the last restore and resets.
 - `kanji-drill-unsaved:<id>` — changes a closing tab couldn't save; taken over by the next save.
 - `<key>.before-restore` — the record the last restored backup replaced. `<key>.damaged` — one that couldn't be parsed.
 - `kanji-drill-settings` — `showMeaning`, `roundSize`, `playAudio`,
