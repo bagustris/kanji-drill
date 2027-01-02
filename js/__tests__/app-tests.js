@@ -270,6 +270,26 @@ const choices = (app, grade, kanji) => app.run(`loadData('kanji', ${grade}).then
   await guided.run("startCumulative('kanji')");
   for (let i = 0; i < 8; i++) answerAfter(60000);
   assert.equal(offered(), false);
+
+  // Time on the summary doesn't count either, in review or reading: five active
+  // minutes there leave the next round where the last one ended.
+  for (const [step, text, kanji] of [['review', 'kanji', '山川火'], ['read', 'word', '花']]) {
+    const paused = loadApp([], all);
+    paused.run("SettingsManager.set('roundSize', 10)");
+    know(paused, 1, kanji);
+    if (step === 'review') now += 24 * 3600 * 1000;
+    await paused.run(`startPlanStep('${step}')`);
+    const spent = () => paused.run(`ProgressManager.getStudyDays(1)[0].steps.${step} || 0`);
+    const minute = (action = '') => { now += 60000; paused.run(`studyTimer.input(Date.now()); ${action}; updateStudyTimer()`); };
+    const visible = () => !paused.byId['plan-offer'].classList.contains('hidden');
+    minute();
+    paused.run("showScreen('summary')");
+    for (let i = 0; i < 5; i++) minute();
+    assert.equal(spent(), 60000, `${text}: summary time is not counted`);
+    await paused.run(`startPlanStep('${step}')`);
+    minute('checkPlanOffer(); renderPlanOffer()');
+    assert.deepEqual([paused.run('state.screen'), spent(), visible()], ['quiz', 120000, false], text);
+  }
   console.log('time target tests passed');
 
   // An open home screen starts the new day by itself.
