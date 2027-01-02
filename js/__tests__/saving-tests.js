@@ -9,6 +9,7 @@ const assert = require('assert/strict');
 
 const PROGRESS = 'kanji-drill-progress';
 const DAYS = 'kanji-drill-days';
+const RECENT = 'kanji-drill-recent';
 const files = ['backup.js', 'settings.js', 'progress.js', 'learning/review/ReviewSchedulerConfig.js', 'learning/review/ReviewScheduler.js'];
 const source = files.map((file) => fs.readFileSync(path.join(__dirname, '..', file), 'utf8')).join('\n');
 
@@ -26,7 +27,7 @@ function browser(store = {}) {
     get length() { return Object.keys(store).length; },
     key: (i) => Object.keys(store)[i] ?? null,
     getItem: (k) => { if (fail.read) throw new Error('SecurityError'); return store[k] ?? null; },
-    setItem: (k, v) => { fail.beforeWrite?.(); if (fail.write) throw new Error('QuotaExceededError'); store[k] = String(v); },
+    setItem: (k, v) => { fail.beforeWrite?.(k, v); if (fail.write) throw new Error('QuotaExceededError'); store[k] = String(v); },
     removeItem: (k) => { delete store[k]; },
   });
   const settle = () => new Promise((resolve) => { setImmediate(resolve); });
@@ -59,6 +60,8 @@ function browser(store = {}) {
 }
 
 const minutes = (tab, count = 1) => tab.P.getStudyDays(count).map((day) => day.ms / 60000).join();
+// What is stored, without the entries that are only there to help saving.
+const keys = (b) => Object.keys(b.store).filter((key) => ![RECENT, DAYS, 'kanji-drill-unsaved.damaged'].includes(key));
 const stat = (tab, text) => tab.P.getQuestionStats(`grade1:${text}`);
 
 (async () => {
@@ -101,6 +104,7 @@ const stat = (tab, text) => tab.P.getQuestionStats(`grade1:${text}`);
     await b.save();
     tabs[0].P.addStudyTime({ read: 60000 });
     tabs[0].answer('川');
+    clock += 1;
     tabs[1].answer('川', false);
     tabs[1].answer('山', false);
     tabs[1].P.setHook('山', 'three peaks');
@@ -111,7 +115,7 @@ const stat = (tab, text) => tab.P.getQuestionStats(`grade1:${text}`);
     assert.deepEqual([stat(fresh, '山').wrong, fresh.P.getHook('山'), minutes(fresh)], [1, 'three peaks', '1']);
     assert.equal(fresh.P.getGradeStats('kanji', 1).answered, 4);
     assert.equal(stat(fresh, '山').interval, 0, 'the miss is due');
-    assert.equal(fresh.P.getDueCount('kanji'), order[0] === 0 ? 2 : 1);
+    assert.equal(fresh.P.getDueCount('kanji'), 2, 'the miss came last, whoever saved last');
   }
   console.log('two tab tests passed');
 
@@ -150,6 +154,7 @@ const stat = (tab, text) => tab.P.getQuestionStats(`grade1:${text}`);
     assert.equal(stat(b.open(), '山').seen, 1, 'and it starts again');
 
     // Made after the reset, by a tab that hasn't heard of it yet: kept.
+    clock += 1;
     tab.P.reset('kanji', 1);
     await b.save(tab);
     clock += 1;
@@ -158,6 +163,7 @@ const stat = (tab, text) => tab.P.getQuestionStats(`grade1:${text}`);
     assert.deepEqual([b.open().P.isSeen('grade1:山'), stat(b.open(), '水').seen], [false, 1]);
 
     // A reset that waited while another tab reset the grade too and went on.
+    clock += 1;
     tab.P.reset('kanji', 1);
     clock += 1;
     other.P.reset('kanji', 1);
@@ -288,7 +294,7 @@ const stat = (tab, text) => tab.P.getQuestionStats(`grade1:${text}`);
     other.answer('川');
     await b.save();
     assert.deepEqual([stat(b.open(), '山').seen, stat(b.open(), '川').seen], [1, 1]);
-    assert.deepEqual(Object.keys(b.store), [PROGRESS]);
+    assert.deepEqual(keys(b), [PROGRESS]);
 
     // It was only hidden: whoever saves first, each answer counts once.
     for (const first of [0, 1]) {
@@ -304,7 +310,7 @@ const stat = (tab, text) => tab.P.getQuestionStats(`grade1:${text}`);
       await c.save();
       const fresh = c.open();
       assert.deepEqual(['山', '火', '川', '水'].map((text) => stat(fresh, text).seen), [1, 1, 1, 1]);
-      assert.deepEqual(Object.keys(c.store), [PROGRESS]);
+      assert.deepEqual(keys(c), [PROGRESS]);
     }
     // Hidden again, with one more answer, while another tab is halfway through saving.
     {
@@ -322,7 +328,7 @@ const stat = (tab, text) => tab.P.getQuestionStats(`grade1:${text}`);
       await c.save();
       const fresh = c.open();
       assert.deepEqual(['山', '火', '川'].map((text) => stat(fresh, text).seen), [1, 1, 1]);
-      assert.deepEqual(Object.keys(c.store), [PROGRESS]);
+      assert.deepEqual(keys(c), [PROGRESS]);
     }
 
     // Two answers to one question, saved in the other order than they were given.
@@ -353,7 +359,200 @@ const stat = (tab, text) => tab.P.getQuestionStats(`grade1:${text}`);
     tab.answer('山');
     await c.save();
     assert.equal(tab.P.isUnsaved(), false);
-    assert.deepEqual([stat(c.open(), '山').seen, Object.keys(c.store)], [1, [PROGRESS]]);
+    assert.deepEqual([stat(c.open(), '山').seen, keys(c)], [1, [PROGRESS]]);
     console.log('closed tab tests passed');
+  }
+
+  // A save that failed and is tried again after other tabs saved newer work.
+  {
+    const failCommit = async (b, tab) => { tab.fail.write = true; await b.save(tab); tab.fail.write = false; };
+    const retry = async (b, tab) => { clock += 1000; tab.P.retry(); await b.save(tab); assert.equal(tab.P.isUnsaved(), false); };
+    const seen = (b, texts) => [...texts].map((text) => stat(b.open(), text).seen).join('');
+    const totals = (b, grade = 1) => { const { answered, correct, recallAnswered, recallCorrect } = b.open().P.getGradeStats('kanji', grade); return [answered, correct, recallAnswered, recallCorrect].join(); };
+    const whole = (b) => { const { lastUpdated, ...rest } = b.open().P.load(); return JSON.parse(JSON.stringify(rest)); };
+    const two = () => { const b = browser(); return [b, b.open(), b.open()]; };
+
+    // The same answers, in any order of saving, give the same record as one tab.
+    const steps = [['山', true], ['山', false], ['川', true], ['山', true], ['川', false], ['山', true], ['火', true], ['川', true]];
+    const play = (tab, [text, ok], i) => {
+      clock += 3600000 * 20; // on different days, so that the schedule matters
+      if (i % 3 === 2) tab.P.recordLearnAnswer('kanji', 1, text, ok ? 'good' : 'again', { recall: true });
+      else tab.P.recordAnswer('kanji', 1, text, ok, ok ? null : 'x', 900 + i);
+    };
+    const begin = clock;
+    const single = browser();
+    const only = single.open();
+    for (const [i, step] of steps.entries()) { play(only, step, i); await single.save(); }
+    for (const late of [[0], [1], [0, 3], [2, 4, 6], [0, 1, 2, 3], [7]]) {
+      clock = begin;
+      const [b, a, other] = two();
+      a.fail.write = true;
+      for (const [i, step] of steps.entries()) {
+        play(late.includes(i) ? a : other, step, i);
+        await b.save(late.includes(i) ? a : other);
+      }
+      a.fail.write = false;
+      await retry(b, a);
+      assert.deepEqual(whole(b), whole(single), `late: ${late}`);
+    }
+
+    // A late reset: only what came before it goes, whoever did it.
+    {
+      const [b, a, other] = two();
+      a.answer('山');
+      other.P.recordAnswer('kanji', 2, '引', true);
+      await b.save();
+      clock += 1000;
+      a.P.reset('kanji', 1);
+      await failCommit(b, a);
+      clock += 1000;
+      other.answer('川', false);
+      other.answer('山');
+      other.P.recordAnswer('kanji', 2, '引', false);
+      await b.save(other);
+      await retry(b, a);
+      assert.deepEqual([seen(b, '山川'), totals(b), totals(b, 2)], ['11', '2,1,0,0', '2,1,0,0']);
+      // And an even older answer doesn't bring the reset part back.
+      a.fail.write = true;
+      clock -= 2500;
+      a.P.recordAnswer('kanji', 2, '羽', true);
+      clock += 2500;
+      await failCommit(b, a);
+      await retry(b, a);
+      assert.deepEqual([seen(b, '山川'), totals(b), totals(b, 2)], ['11', '2,1,0,0', '3,2,0,0']);
+    }
+
+    // The same when the log is gone or doesn't fit: an older version saved, it was
+    // damaged, or there was no room for it. Newer work stays; old answers still count.
+    for (const spoil of [
+      (b) => { delete b.store[RECENT]; },
+      (b) => { b.store[RECENT] = '{'; },
+      (b) => { b.store[PROGRESS] = JSON.stringify({ ...JSON.parse(b.store[PROGRESS]), lastUpdated: new Date(clock).toISOString() }); },
+    ]) {
+      const [b, a, other] = two();
+      a.answer('山');
+      await b.save();
+      clock += 1000;
+      a.P.reset('kanji', 1);
+      await failCommit(b, a);
+      clock += 1000;
+      other.answer('川', false);
+      await b.save(other);
+      spoil(b);
+      await retry(b, a);
+      assert.deepEqual([seen(b, '山川'), totals(b)], ['01', '1,0,0,0']);
+
+      a.answer('川');
+      await failCommit(b, a);
+      clock += 1000;
+      other.answer('川', false);
+      await b.save(other);
+      const { dueAt, lastSeen } = stat(b.open(), '川');
+      spoil(b);
+      await retry(b, a);
+      const q = stat(b.open(), '川');
+      assert.deepEqual([q.seen, q.correct, q.wrong, q.lastSeen, q.lastCorrect, q.interval, q.dueAt], [3, 1, 2, lastSeen, false, 0, dueAt]);
+      assert.equal(totals(b), '3,1,0,0');
+    }
+
+    // The log stays small, and an answer from before its beginning is still counted.
+    {
+      const [b, a, other] = two();
+      a.answer('山');
+      await failCommit(b, a);
+      for (let i = 0; i < 250; i++) { clock += 1000; other.answer(i % 2 ? '山' : '川', i % 3 > 0); }
+      await b.save(other);
+      assert.equal(JSON.parse(b.store[RECENT]).entries.length, 200);
+      const last = stat(b.open(), '山');
+      await retry(b, a);
+      assert.deepEqual([stat(b.open(), '山').seen, stat(b.open(), '山').dueAt], [last.seen + 1, last.dueAt]);
+    }
+
+    // No room for the log: the answer is saved without it.
+    {
+      const [b, a] = two();
+      a.fail.beforeWrite = (key, value) => { if (key === RECENT && value) throw new Error('QuotaExceededError'); };
+      a.answer('山');
+      await b.save();
+      assert.deepEqual([a.P.isUnsaved(), seen(b, '山'), b.store[RECENT]], [false, '1', '']);
+    }
+
+    // An older memory note doesn't replace a newer one, nor one that was deleted.
+    for (const newer of ['new', '']) {
+      const [b, a, other] = two();
+      other.P.setHook('山', 'first');
+      await b.save();
+      clock += 1000;
+      a.P.setHook('山', 'old');
+      await failCommit(b, a);
+      clock += 1000;
+      other.P.setHook('山', newer);
+      await b.save(other);
+      await retry(b, a);
+      assert.equal(b.open().P.getHook('山'), newer);
+    }
+    // Even when the log itself is gone.
+    {
+      const [b, a, other] = two();
+      a.P.setHook('山', 'old');
+      await failCommit(b, a);
+      clock += 1000;
+      other.P.setHook('山', 'new');
+      await b.save(other);
+      b.store[PROGRESS] = JSON.stringify({ ...JSON.parse(b.store[PROGRESS]), lastUpdated: new Date(clock + 1).toISOString() });
+      await retry(b, a);
+      assert.equal(b.open().P.getHook('山'), 'new');
+    }
+    console.log('late save tests passed');
+
+    // Backups with changes handed over. Another tab saved them: not counted again.
+    {
+      const [b, a, other] = two();
+      a.answer('山');
+      a.P.addStudyTime({ read: 60000 });
+      a.P.handOver();
+      await failCommit(b, a);
+      other.answer('川');
+      await b.save(other);
+      const data = () => JSON.parse(a.B.create(a.stores)).data[PROGRESS];
+      assert.deepEqual([data().questions['grade1:山'].seen, data().questions['grade1:川'].seen, Object.values(data().days)[0].read], [1, 1, 60000]);
+      // Nobody saved them yet, and nothing can be written.
+      a.answer('火');
+      a.P.handOver();
+      b.close(a);
+      other.fail.write = true;
+      assert.equal(JSON.parse(other.B.create(other.stores)).data[PROGRESS].questions['grade1:火'].seen, 1);
+      // The browser stopped after the save, before the entry was removed.
+      other.fail.write = false;
+      const entry = Object.keys(b.store).find((key) => key.startsWith('kanji-drill-unsaved:'));
+      const left = b.store[entry];
+      other.P.retry();
+      await b.save(other);
+      b.store[entry] = left;
+      assert.equal(seen(b, '火'), '1');
+      other.P.retry();
+      await b.save(other);
+      assert.deepEqual([seen(b, '火'), entry in b.store], ['1', false]);
+    }
+
+    // One that can't be read for a moment stays.
+    {
+      let unreadable = false;
+      const b = browser(new Proxy({}, { get(target, key) {
+        if (unreadable && String(key).startsWith('kanji-drill-unsaved:')) throw new Error('SecurityError');
+        return target[key];
+      } }));
+      const [a, other] = [b.open(), b.open()];
+      a.answer('山');
+      a.P.handOver();
+      b.close(a);
+      unreadable = true;
+      other.answer('川');
+      await b.save(other);
+      unreadable = false;
+      await retry(b, other);
+      assert.equal(seen(b, '山川'), '11');
+    }
+    console.log('handover and backup tests passed');
   }
 })().catch((err) => { console.error(err); process.exitCode = 1; });

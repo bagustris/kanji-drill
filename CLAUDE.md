@@ -93,7 +93,7 @@ for performance, not cosmetic — see README "Progress tracking".
 
 Every write is an operation: add it to `OPERATIONS` and call `change(type, args, scope)`. Never read, edit and write
 the record directly: another tab may write in between. An operation may be applied twice (to the snapshot, then to the
-newest stored record) and much later than it was made, so it must depend only on the record, its arguments and `now()`,
+newest stored record), taken back and applied again when an older one arrives late (`applyInOrder()`), and much later than it was made, so it must depend only on the record, its arguments and `now()`,
 never on `Date.now()`, and its arguments must survive JSON. `commit()` and `backup.write()` run only through
 `exclusively()` and must stay synchronous. Study time is in `kanji-drill-days`, because older versions drop fields they
 don't know; put any new field that must survive an old tab there too. The snapshot
@@ -306,6 +306,7 @@ tracking" / data section before assuming a reading is wrong.
 - `kanji-drill-progress` — per-question stats, per-grade totals, answer
   history, per-question confusion counts (used by both engines above).
 - `kanji-drill-days` — study time by day, and the times of the last restore and resets.
+- `kanji-drill-recent` — the last 200 answers with what each changed, to put a late save in its place. May be lost.
 - `kanji-drill-unsaved:<id>` — changes a closing tab couldn't save; taken over by the next save.
 - `<key>.before-restore` — the record the last restored backup replaced. `<key>.damaged` — one that couldn't be parsed.
 - `kanji-drill-settings` — `showMeaning`, `roundSize`, `playAudio`,

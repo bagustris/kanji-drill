@@ -96,6 +96,51 @@ const server = http.createServer((req, res) => {
   await until(holder, () => ProgressManager.isSeen('grade1:土'));
   console.log('storage failure bar passed');
 
+  // A save that is tried again after another page saved newer work.
+  const fail = (page) => page.evaluate(() => { window.setItem = Storage.prototype.setItem; Storage.prototype.setItem = () => { throw new DOMException('full', 'QuotaExceededError'); }; });
+  const retry = async (page) => {
+    await page.evaluate(() => { Storage.prototype.setItem = window.setItem; });
+    await page.click('#btn-notice-retry');
+    await page.waitForSelector('#notice', { state: 'hidden' });
+  };
+  await fail(a);
+  await answer(a, '月');
+  await a.evaluate(() => ProgressManager.setHook('月', 'old'));
+  await a.waitForSelector('#notice.warning:not(.hidden)');
+  await answer(holder, '月', false);
+  await holder.evaluate(() => ProgressManager.setHook('月', 'new'));
+  await until(holder, () => localStorage.getItem('kanji-drill-progress').includes('"new"'));
+  await retry(a);
+  const moon = await a.evaluate(() => { const q = ProgressManager.getQuestionStats('grade1:月'); return [q.seen, q.lastCorrect, q.interval, ProgressManager.getHook('月')]; });
+  assert.deepEqual(moon, [2, false, 0, 'new']);
+
+  await fail(a);
+  await a.evaluate(() => ProgressManager.reset('kanji', 1));
+  await a.waitForSelector('#notice.warning:not(.hidden)');
+  await answer(holder, '川');
+  await until(holder, () => JSON.parse(localStorage.getItem('kanji-drill-progress')).questions['grade1:川'].seen === 2);
+  await retry(a);
+  assert.deepEqual([await seen(a, '月'), await seen(a, '川')], [0, 1]);
+  console.log('late save beside newer work passed');
+
+  // The backup has what a closed page left, though nobody has saved it yet.
+  const exported = async (page) => {
+    const [file] = await Promise.all([page.waitForEvent('download'), page.evaluate(() => document.getElementById('btn-backup-save').click())]);
+    return JSON.parse(fs.readFileSync(await file.path(), 'utf8')).data['kanji-drill-progress'].questions;
+  };
+  const closing = await open();
+  await hold(holder);
+  await answer(closing, '日');
+  await closing.close({ runBeforeUnload: true });
+  await until(holder, () => Object.keys(localStorage).some((key) => key.startsWith('kanji-drill-unsaved:')));
+  await release(holder);
+  for (let i = 0; i < 2; i++) {
+    assert.equal((await exported(a))['grade1:日'].seen, 1);
+    await answer(a, '川'); // saves, and takes over what was left
+    await until(holder, () => !Object.keys(localStorage).some((key) => key.startsWith('kanji-drill-unsaved:')));
+  }
+  console.log('backup with a closed page\'s answer passed');
+
   assert.deepEqual(errors, []);
   await browser.close();
 })().catch((err) => { console.error(err); process.exitCode = 1; }).finally(() => { server.close(); setTimeout(() => process.exit(), 500); });

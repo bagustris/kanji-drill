@@ -24,6 +24,9 @@ source of truth for the app version.
   still runs an older version, or when a backup is restored meanwhile.
 - When storage is full or can't be read, answers stay for the session and are saved
   as soon as that works again. Saved progress is never replaced by an empty record.
+- A save that is tried again late no longer undoes newer answers, notes or a newer
+  start after a reset in another tab.
+- A backup holds what a closed tab left unsaved, and nothing twice.
 - A backup with a date that doesn't exist is refused.
 
 ## [2027-01-02.3]

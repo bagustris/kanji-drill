@@ -118,7 +118,7 @@ assert.deepEqual([JSON.parse(store[PROGRESS]), JSON.parse(store[SETTINGS])], [JS
 assert.equal(P.getHook('川'), 'three "streams"');
 assert.deepEqual(JSON.parse(store[DAYS]).days, JSON.parse(before[DAYS]).days);
 assert.equal(store[`${PROGRESS}.before-restore`], second[PROGRESS]);
-assert.equal(Object.keys(store).length, 6, 'three records and the three they replaced');
+assert.equal(Object.keys(store).filter((key) => key !== 'kanji-drill-recent').length, 6, 'three records and the three they replaced');
 console.log('restore tests passed');
 
 // Full storage: wherever it runs out, everything is put back.

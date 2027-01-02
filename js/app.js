@@ -831,9 +831,9 @@ function initBackup() {
   const stores = [ProgressManager.backup, SettingsManager.backup];
   const say = (text) => { el.backupHint.textContent = text; el.backupHint.classList.remove('hidden'); };
 
-  const saveBackup = () => {
+  const saveBackup = async () => {
     try {
-      saveFile(Backup.create(stores), 'application/json', Backup.fileName());
+      saveFile(await ProgressManager.exclusively(() => Backup.create(stores)), 'application/json', Backup.fileName());
     } catch (err) {
       say(err.message);
     }
