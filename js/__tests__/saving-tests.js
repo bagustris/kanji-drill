@@ -26,7 +26,7 @@ function browser(store = {}) {
     get length() { return Object.keys(store).length; },
     key: (i) => Object.keys(store)[i] ?? null,
     getItem: (k) => { if (fail.read) throw new Error('SecurityError'); return store[k] ?? null; },
-    setItem: (k, v) => { if (fail.write) throw new Error('QuotaExceededError'); store[k] = String(v); },
+    setItem: (k, v) => { fail.beforeWrite?.(); if (fail.write) throw new Error('QuotaExceededError'); store[k] = String(v); },
     removeItem: (k) => { delete store[k]; },
   });
   const settle = () => new Promise((resolve) => { setImmediate(resolve); });
@@ -233,6 +233,25 @@ const stat = (tab, text) => tab.P.getQuestionStats(`grade1:${text}`);
       assert.deepEqual(['山', '火', '川', '水'].map((text) => stat(fresh, text).seen), [1, 1, 1, 1]);
       assert.deepEqual(Object.keys(c.store), [PROGRESS]);
     }
+    // Hidden again, with one more answer, while another tab is halfway through saving.
+    {
+      const c = browser();
+      const tabs = [c.open(), c.open()];
+      tabs[0].answer('山');
+      tabs[0].P.handOver();
+      tabs[1].answer('川');
+      tabs[1].fail.beforeWrite = () => {
+        tabs[1].fail.beforeWrite = null;
+        tabs[0].answer('火');
+        tabs[0].P.handOver();
+      };
+      await c.save(tabs[1]);
+      await c.save();
+      const fresh = c.open();
+      assert.deepEqual(['山', '火', '川'].map((text) => stat(fresh, text).seen), [1, 1, 1]);
+      assert.deepEqual(Object.keys(c.store), [PROGRESS]);
+    }
+
     // Leftovers that make no sense don't stop the good ones, or later saves.
     const c = browser({ 'kanji-drill-unsaved:x': '[{"type":"answer","at":1},null', 'kanji-drill-unsaved:y': '[{"type":"gone","at":1}]' });
     const tab = c.open();

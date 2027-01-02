@@ -128,9 +128,8 @@ const ProgressManager = (() => {
   // If the write fails, `pending` stays and the next commit() tries again.
 
   const TAB = Math.random().toString(36).slice(2);
-  const UNSAVED_KEY = UNSAVED_PREFIX + TAB;
   let pending = [];
-  let handedOver = 0; // how many of `pending` are also in UNSAVED_KEY
+  let handedOver = {}; // those of `pending` that are also in storage: { [key]: operations }
   let failing = false;
   let operationCount = 0;
   let onUpdate = () => {};
@@ -192,7 +191,7 @@ const ProgressManager = (() => {
     const left = {};
     for (let i = 0; i < (localStorage.length || 0); i++) {
       const key = localStorage.key(i);
-      if (key?.startsWith(UNSAVED_PREFIX) && key !== UNSAVED_KEY) {
+      if (key?.startsWith(UNSAVED_PREFIX) && !(key in handedOver)) {
         try {
           left[key] = JSON.parse(localStorage.getItem(key)).filter(({ type }) => type in OPERATIONS);
         } catch {
@@ -223,9 +222,11 @@ const ProgressManager = (() => {
 
   // Another tab has already saved what this one handed over.
   function forgetTaken() {
-    if (handedOver === 0 || localStorage.getItem(UNSAVED_KEY) !== null) return;
-    pending.splice(0, handedOver);
-    handedOver = 0;
+    Object.entries(handedOver).forEach(([key, operations]) => {
+      if (localStorage.getItem(key) !== null) return;
+      pending = pending.filter((operation) => !operations.includes(operation));
+      delete handedOver[key];
+    });
   }
 
   // Only through exclusively(). Must stay synchronous.
@@ -257,10 +258,9 @@ const ProgressManager = (() => {
       entries.forEach(([key]) => { if (damaged[key]) localStorage.setItem(`${key}.damaged`, damaged[key]); });
       writeEntries(entries);
 
-      Object.keys(left).forEach((key) => localStorage.removeItem(key));
-      if (handedOver > 0) localStorage.removeItem(UNSAVED_KEY);
+      [...Object.keys(left), ...Object.keys(handedOver)].forEach((key) => localStorage.removeItem(key));
       pending = [];
-      handedOver = 0;
+      handedOver = {};
       snapshot = record;
       seenByGrade = null;
       const news = failing || Object.keys(left).length > 0;
@@ -275,15 +275,19 @@ const ProgressManager = (() => {
   }
 
   // A page being closed may not get the lock in time. What is still pending goes to
-  // an entry of this tab's own, which needs no lock; the next commit(), here or in
-  // any other tab, takes it from there.
+  // a new entry, which needs no lock; the next commit(), here or in any other tab,
+  // takes it from there. An entry never changes, because another tab may have read it
+  // and be about to remove it.
   function handOver() {
     if (pending.length === 0) return;
     try {
       forgetTaken();
-      if (pending.length === 0) return;
-      localStorage.setItem(UNSAVED_KEY, JSON.stringify(pending));
-      handedOver = pending.length;
+      const held = Object.values(handedOver).flat();
+      const operations = pending.filter((operation) => !held.includes(operation));
+      if (operations.length === 0) return;
+      const key = UNSAVED_PREFIX + operations[0].id;
+      localStorage.setItem(key, JSON.stringify(operations));
+      handedOver[key] = operations;
     } catch {
       // Full or blocked: already reported by commit().
     }
@@ -988,7 +992,7 @@ const ProgressManager = (() => {
       }
       const before = { pending, handedOver, failing };
       pending = [];
-      handedOver = 0;
+      handedOver = {};
       failing = false;
       forgetSnapshot();
       return () => { undoDays(); undoProgress(); ({ pending, handedOver, failing } = before); forgetSnapshot(); };
