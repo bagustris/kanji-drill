@@ -13,7 +13,7 @@ The version shown in the app's Settings → About panel is read from the latest
 entry below (see `loadAppVersion()` in `js/app.js`), so this file is the single
 source of truth for the app version.
 
-## [Unreleased]
+## [2027-01-02.5]
 
 ### Added
 - きょう: in a long review or reading round, a bar offers the next step once the
