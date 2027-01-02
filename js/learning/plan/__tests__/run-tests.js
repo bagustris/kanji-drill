@@ -73,6 +73,12 @@ process.env.TZ = 'America/New_York';
   assert.equal(start('02:30', 2027, 2, 13, 12), '20270314T023000,20270314T024500');
   assert.equal(start('01:50', 2027, 2, 14, 0), '20270314T015000,20270314T020500', 'always 15 minutes');
   assert.equal(start('01:30', 2027, 10, 7, 12), '20271108T013000,20271108T014500');
+  // 01:15, an hour later than the first 01:15. Calendars take 01:30 as the first one.
+  const second = new Date(new Date(2027, 10, 7, 1, 15).getTime() + 3600000);
+  assert.match(StudyReminder.ics('01:30', 'u', second), /DTSTART:20271108T013000/);
+  process.env.TZ = 'Australia/Lord_Howe'; // half an hour: 02:00 -> 02:30
+  assert.equal(start('02:15', 2027, 9, 3, 1), '20271004T021500,20271004T023000');
+  process.env.TZ = 'America/New_York';
   console.log('clock change tests passed');
 }
 if (zone === undefined) delete process.env.TZ;

@@ -21,6 +21,21 @@ const element = () => new Proxy(function () {}, {
   apply: () => element(),
 });
 
+// One found by id also keeps its classes and listeners, so a test can see whether it
+// shows, and click it.
+function idElement(id) {
+  const tag = read('index.html').match(new RegExp(`<[^>]*\\bid="${id}"[^>]*>`))?.[0] || '';
+  const classes = new Set((/\bclass="([^"]*)"/.exec(tag)?.[1] || '').split(' '));
+  const listeners = [];
+  const toggle = (name, on = !classes.has(name)) => { if (on) classes.add(name); else classes.delete(name); return on; };
+  return Object.assign(element(), {
+    classList: { toggle, add: (...names) => names.forEach((name) => toggle(name, true)), remove: (...names) => names.forEach((name) => toggle(name, false)), contains: (name) => classes.has(name) },
+    addEventListener: (type, listener) => { if (type === 'click') listeners.push(listener); },
+    click: () => listeners.forEach((listener) => listener({ target: null, stopPropagation: () => {}, preventDefault: () => {} })),
+    replaceChildren(...children) { this.textContent = children.map((child) => (typeof child === 'string' ? child : child.textContent)).join(' '); },
+  });
+}
+
 // `grades`: grade buttons, for what looks at the studied grades. `clock`: replaces Date.
 function loadApp(missing = [], { grades = [], clock = Date } = {}) {
   const byId = {};
@@ -36,7 +51,7 @@ function loadApp(missing = [], { grades = [], clock = Date } = {}) {
     },
     document: {
       addEventListener: () => {},
-      getElementById: (id) => (byId[id] ||= element()),
+      getElementById: (id) => (byId[id] ||= idElement(id)),
       querySelector: element, querySelectorAll: (selector) => (selector === '.grade-btn' ? buttons : []), createElement: element,
     },
     fetch: async (url) => ({ ok: !missing.includes(url), json: async () => JSON.parse(read(url)), text: async () => read(url) }),
@@ -181,6 +196,36 @@ const choices = (app, grade, kanji) => app.run(`loadData('kanji', ${grade}).then
   await elsewhere.run("startPlanStep('read')");
   const words = () => elsewhere.run("state.questions.map((q) => q.entry ? q.entry.word : q.text).join()");
   assert.ok(elsewhere.run("state.screen === 'quiz'") && words().split(',').every((word) => word.includes('糸')), words());
+
+  // Another kanji in place of a known one, after a reset: looked for again.
+  const swapped = loadApp([], all);
+  know(swapped, 7, '与');
+  await swapped.run("startPlanStep('read')");
+  assert.equal(swapped.run('nextPlanStep()'), null);
+  swapped.run("ProgressManager.reset('kanji', 7)");
+  know(swapped, 1, '花');
+  assert.equal(swapped.run('nextPlanStep().id'), 'read');
+
+  // A grade that can't be loaded doesn't stop the search in the others, and "no
+  // words" is only said when all were searched.
+  const partly = loadApp(['vendor/kanji-data/words/kyoiku-words9.json'], all);
+  know(partly, 1, '糸');
+  await partly.run("startPlanStep('read')");
+  assert.ok(partly.run("state.screen === 'quiz' && state.questions.length > 0"));
+  const unsure = loadApp(['vendor/kanji-data/words/kyoiku-words9.json'], all);
+  unsure.run('console = { error: () => {} }');
+  know(unsure, 7, '与');
+  await unsure.run("startPlanStep('read')");
+  assert.deepEqual([unsure.run('noWordsFor'), unsure.byId['load-error-banner'].classList.contains('hidden')], [null, false]);
+
+  // Too few new words left in the grade for a round: others fill it, not repeats.
+  const few = loadApp([], all);
+  know(few, 1, '花');
+  const ownGrade = await few.run(`loadData('word', 1).then((items) => items.filter((entry) => entry.word.includes('花')).map((entry) => entry.word))`);
+  ownGrade.slice(1).forEach((word) => few.run(`ProgressManager.recordLearnAnswer('word', 1, '${word}', 'good')`));
+  await few.run("startPlanStep('read')");
+  const round = few.run("state.questions.map((q) => q.entry || { word: q.text, sourceGrade: q.sourceGrade }).map((entry) => [entry.sourceGrade, entry.word, ProgressManager.wasSeenToday(ProgressManager.getQuestionId('word', entry.sourceGrade, entry.word))])");
+  assert.ok(round.length > 1 && round.some(([grade]) => grade > 1) && round.every(([, , again]) => !again), JSON.stringify(round));
   console.log('reading without words tests passed');
 
   // Time targets: a long review round offers the next step at six minutes, once,
@@ -190,7 +235,7 @@ const choices = (app, grade, kanji) => app.run(`loadData('kanji', ${grade}).then
   await guided.run("loadData('kanji', 1).then((items) => items.forEach((e) => ProgressManager.recordAnswer('kanji', 1, e.kanji, true, null, 1000)))");
   now += 24 * 3600 * 1000;
   await guided.run("startPlanStep('review')");
-  const offered = () => guided.run('state.offerShown');
+  const offered = () => !guided.byId['plan-offer'].classList.contains('hidden');
   const dueLeft = () => guided.run("ProgressManager.getOldDueCount('kanji')");
   const answerAfter = (ms) => {
     now += ms;
@@ -206,7 +251,10 @@ const choices = (app, grade, kanji) => app.run(`loadData('kanji', ${grade}).then
   answerAfter(300000); // idle: one more minute at most
   assert.deepEqual([offered(), dueLeft(), guided.run('nextPlanStep().id')], [true, 73, 'new']);
   assert.equal(guided.run('state.screen'), 'quiz', 'the round is not interrupted');
-  guided.run('state.offerShown = false'); // このまま
+  assert.match(guided.byId['plan-offer-text'].textContent, /^6分できました！ 6 minutes done$/);
+  assert.match(guided.byId['btn-plan-offer-next'].textContent, /Next: New kanji/);
+  guided.byId['btn-plan-offer-stay'].click();
+  assert.deepEqual([offered(), guided.run('state.screen')], [false, 'quiz'], 'このまま closes only the bar');
   answerAfter(60000);
   assert.deepEqual([offered(), dueLeft()], [false, 72], 'offered once');
   assert.equal(guided.run('beginRound(state.questions); state.offerDue'), false, 'nor in a round begun after the goal');

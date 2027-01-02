@@ -379,10 +379,10 @@ function saveStudyTime(now) {
 }, { capture: true, passive: true }));
 window.addEventListener('pagehide', () => { updateStudyTimer(); ProgressManager.handOver(); });
 
-// How many kanji were known when no word at all was found for them (most kanji of
-// grades 7-9 are in no word of the data). Reading stays off until there are more.
+// The kanji known when no word at all was found for them (most kanji of grades 7-9
+// are in no word of the data). Reading stays off until others are known.
 let noWordsFor = null;
-const knownKanjiCount = () => ProgressManager.getSeenTexts('kanji').length;
+const knownKanji = () => [...ProgressManager.getSeenTexts('kanji')].sort().join('');
 
 function planNumbers() {
   const [{ steps }] = ProgressManager.getStudyDays(1);
@@ -392,7 +392,7 @@ function planNumbers() {
     newToday: ProgressManager.getFirstSeenToday('kanji').length,
     newLeft: ProgressManager.getNextNewGrade('kanji') !== null,
     readMs: steps.read || 0,
-    known: studiedGrades('kanji').length > 0 && noWordsFor !== knownKanjiCount(),
+    known: studiedGrades('kanji').length > 0 && noWordsFor !== knownKanji(),
   };
 }
 
@@ -564,21 +564,24 @@ async function startPlanStep(step) {
     }, count);
     await startSession('word', {
       grade: null, isReview: true, planStep: step, studyMode: 'learn',
-      // Nothing new to read in the grades studied: look in every grade.
+      // Not enough new to read in the grades studied for a round: look in every grade.
       load: async () => {
         const items = await cumulativeLoader('word', grades)();
-        const [best] = wordsToRead(items, 1);
-        if (best && !readToday(best)) return items;
-        try {
-          return await cumulativeLoader('word', [...el.gradeButtons].map((btn) => Number(btn.dataset.grade)))();
-        } catch (err) {
-          if (best) return items;
-          throw err;
-        }
+        const size = SettingsManager.get('roundSize');
+        const wanted = size === 'all' ? 1 : size;
+        const round = wordsToRead(items, wanted);
+        if (round.length === wanted && !round.some(readToday)) return items;
+        // A grade that can't be loaded (offline) doesn't stop the others, but then
+        // finding nothing doesn't mean that there are no words.
+        const results = await Promise.allSettled([...el.gradeButtons].map((btn) => loadData('word', Number(btn.dataset.grade))));
+        const everyGrade = results.flatMap(({ value }) => value || []);
+        const failed = results.find(({ status }) => status === 'rejected');
+        if (failed && wordsToRead(everyGrade, 1).length === 0) throw failed.reason;
+        return everyGrade;
       },
       pickPool: (items) => {
         const words = wordsToRead(items, roundSizeFor(items));
-        noWordsFor = words.length === 0 ? knownKanjiCount() : null;
+        noWordsFor = words.length === 0 ? knownKanji() : null;
         return words;
       },
     });

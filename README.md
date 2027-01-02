@@ -119,7 +119,7 @@ The main concept is "how kanji is read in particular words" and "how to associat
   2. **5 new kanji** as Learn cards, which show the parts. They come from the
      grade where you last met something new. New kanji met in a quiz count too.
   3. **Read words and sentences** for 4 minutes: words using today's kanji first,
-     then words made only of kanji you know.
+     then words made only of kanji you know, then others with a kanji you know.
 
   Steps 2 and 3 are always Learn cards: you can't be quizzed on a kanji you have
   never seen. Step 1 follows the Study mode setting, except that Learn becomes
@@ -129,8 +129,8 @@ The main concept is "how kanji is read in particular words" and "how to associat
   of reading are reached. Answering on keeps the round going; what you leave
   unanswered stays due.
 
-  Most junior-high kanji are in no word of the data. If nothing new is left to read
-  in the grades you studied, words from all grades are searched; if there are none at
+  Most junior-high kanji are in no word of the data. If the grades you studied
+  don't have enough new words for a round, words from all grades are searched; if there are none at
   all, the card says so and the plan ends without reading.
 
   The summary's main button leads to the next step. Above the steps, the card counts

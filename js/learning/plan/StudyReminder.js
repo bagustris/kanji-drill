@@ -19,7 +19,7 @@ const StudyReminder = (() => {
     const [hours, minutes] = [Number(match[1]), Number(match[2])];
     const today = new Date(now);
     today.setHours(hours, minutes, 0, 0);
-    const later = today <= now || today.getHours() !== hours ? 1 : 0;
+    const later = today <= now || today.getHours() !== hours || today.getMinutes() !== minutes ? 1 : 0;
     const start = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate() + later, hours, minutes);
     return { start: stamp(start), end: stamp(start + LENGTH_MIN * 60000) };
   }
