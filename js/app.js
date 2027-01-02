@@ -919,7 +919,13 @@ function initBackup() {
   const stores = [ProgressManager.backup, SettingsManager.backup];
   const say = (text) => { el.backupHint.textContent = text; el.backupHint.classList.remove('hidden'); };
 
-  const saveBackup = () => saveFile(Backup.create(stores), 'application/json', Backup.fileName());
+  const saveBackup = () => {
+    try {
+      saveFile(Backup.create(stores), 'application/json', Backup.fileName());
+    } catch (err) {
+      say(err.message);
+    }
+  };
   el.btnBackupSave.addEventListener('click', saveBackup);
   el.btnNoticeBackup.addEventListener('click', saveBackup);
 
@@ -932,15 +938,17 @@ function initBackup() {
   el.backupFile.addEventListener('change', async () => {
     const [file] = el.backupFile.files;
     if (!file) return;
+    const { key, read, count } = ProgressManager.backup;
     let data;
+    let current;
     try {
       data = Backup.parse(await file.text(), stores);
+      current = count(read());
     } catch (err) {
       say(err.message);
       return;
     }
-    const { key, read, count } = ProgressManager.backup;
-    const [held, current] = [count(data[key]), count(read())];
+    const held = count(data[key]);
     if (!confirm(`このファイルの記録は${held}問です。いまの記録${current}問と設定を置きかえますか？\n`
       + `This file holds ${held} items. Replace the ${current} on this device, and the settings?`)) return;
     if (await ProgressManager.exclusively(() => Backup.restore(data, stores))) location.reload();
@@ -955,23 +963,27 @@ let updateWaiting = false;
 
 function renderNotice() {
   const unsaved = ProgressManager.isUnsaved();
+  // A backup would then lack everything saved before, so none is offered.
+  const unreadable = unsaved && ProgressManager.isUnreadable();
   el.notice.classList.toggle('hidden', !unsaved && !(updateWaiting && state.screen === 'home'));
   el.notice.classList.toggle('warning', unsaved);
   const english = document.createElement('span');
-  english.textContent = unsaved
+  english.textContent = unreadable ? 'Saved progress can\'t be read, so nothing is saved now. Keep this page open and try again.'
+    : unsaved
     ? 'Not saved: storage is full or blocked. Keep this page open and save a backup.'
     : 'A new version is ready.';
-  el.noticeText.replaceChildren(unsaved
+  el.noticeText.replaceChildren(unreadable ? '記録を読めないので、保存もできません。このページを閉じないで、もう一度ためしてください'
+    : unsaved
     ? '記録を保存できません。このページを閉じないで、バックアップを保存してください'
     : '新しいバージョンがあります', english);
-  el.btnNoticeBackup.classList.toggle('hidden', !unsaved);
+  el.btnNoticeBackup.classList.toggle('hidden', !unsaved || unreadable);
   el.btnNoticeRetry.classList.toggle('hidden', !unsaved);
   el.btnNoticeReload.classList.toggle('hidden', unsaved);
 }
 
 el.btnNoticeRetry.addEventListener('click', () => ProgressManager.retry());
 el.btnNoticeReload.addEventListener('click', () => location.reload());
-window.addEventListener('beforeunload', (e) => { if (ProgressManager.isUnsaved()) e.preventDefault(); });
+window.addEventListener('beforeunload', (e) => { if (!ProgressManager.handOver()) e.preventDefault(); });
 
 // Manual "check for updates". The service worker serves the cache first and
 // refreshes it in the background, so a new release normally shows up only on

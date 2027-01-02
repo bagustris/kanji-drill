@@ -126,6 +126,7 @@ const stat = (tab, text) => tab.P.getQuestionStats(`grade1:${text}`);
     await b.save();
     other.answer('火');
     other.P.addStudyTime({ read: 60000 });
+    clock += 1;
     const restoring = tab.P.exclusively(() => tab.B.restore(tab.B.parse(file, tab.stores), tab.stores));
     await b.save(tab);
     assert.equal(await restoring, true);
@@ -138,6 +139,7 @@ const stat = (tab, text) => tab.P.getQuestionStats(`grade1:${text}`);
     await b.save();
     other.answer('山');
     other.P.recordAnswer('kanji', 2, '引', true);
+    clock += 1;
     tab.P.reset('kanji', 1);
     await b.save(tab);
     await b.save(other);
@@ -146,6 +148,46 @@ const stat = (tab, text) => tab.P.getQuestionStats(`grade1:${text}`);
     other.answer('山');
     await b.save();
     assert.equal(stat(b.open(), '山').seen, 1, 'and it starts again');
+
+    // Made after the reset, by a tab that hasn't heard of it yet: kept.
+    tab.P.reset('kanji', 1);
+    await b.save(tab);
+    clock += 1;
+    other.answer('水');
+    await b.save();
+    assert.deepEqual([b.open().P.isSeen('grade1:山'), stat(b.open(), '水').seen], [false, 1]);
+
+    // A reset that waited while another tab reset the grade too and went on.
+    tab.P.reset('kanji', 1);
+    clock += 1;
+    other.P.reset('kanji', 1);
+    clock += 1;
+    other.answer('土');
+    await b.save(other);
+    await b.save(tab);
+    assert.equal(stat(b.open(), '土').seen, 1);
+
+    // Storage was unreadable when the answer was made, and then came the reset.
+    tab.fail.read = true;
+    const blind = b.open();
+    blind.fail.read = true;
+    blind.answer('木');
+    blind.fail.read = false;
+    tab.fail.read = false;
+    clock += 1;
+    other.P.reset('kanji', 1);
+    await b.save(other);
+    await b.save(blind);
+    assert.equal(b.open().P.isSeen('grade1:木'), false);
+
+    // The device clock was ahead at the reset: later answers still count.
+    clock += 3600000;
+    other.P.reset('kanji', 1);
+    await b.save();
+    clock -= 3600000;
+    other.answer('木');
+    await b.save();
+    assert.equal(stat(b.open(), '木').seen, 1);
     console.log('restore and reset tests passed');
   }
 
@@ -173,6 +215,37 @@ const stat = (tab, text) => tab.P.getQuestionStats(`grade1:${text}`);
     await b.save();
     assert.equal(b.store[`${PROGRESS}.damaged`], '{"questions":{"grade1:山"');
     assert.deepEqual([stat(b.open(), '火').seen, minutes(b.open())], [1, '1']);
+
+    // Valid JSON of the wrong shape counts as damaged too.
+    for (const broken of ['{"questions":{"grade1:山":null}}', '{"questions":[]}', '{"questions":{},"history":{}}']) {
+      b.store[PROGRESS] = broken;
+      const after = b.open();
+      after.answer('火');
+      await b.save();
+      assert.deepEqual([after.P.isUnsaved(), b.store[`${PROGRESS}.damaged`], stat(b.open(), '火').seen], [false, broken, 1]);
+    }
+    b.store[DAYS] = '{"days":{"2027-01-02":null}}';
+    const later = b.open();
+    later.P.addStudyTime({ read: 60000 });
+    await b.save();
+    assert.deepEqual([b.store[`${DAYS}.damaged`], minutes(b.open())], ['{"days":{"2027-01-02":null}}', '1']);
+
+    // A backup has what another tab just saved, though no event came yet; and there
+    // is none while the saved part can't be read.
+    const [one, two] = [b.open(), b.open()];
+    one.P.getStudyDays(1);
+    two.answer('金');
+    await b.save();
+    const inBackup = () => Object.keys(JSON.parse(one.B.create(one.stores)).data[PROGRESS].questions);
+    assert.ok(inBackup().includes('grade1:金'));
+    one.fail.read = true;
+    assert.ok(inBackup().includes('grade1:金'), 'it was read before');
+    const unread = b.open();
+    unread.fail.read = true;
+    unread.answer('土');
+    await b.save();
+    assert.throws(() => unread.B.create(unread.stores), /can't be read/);
+    assert.equal(unread.P.isUnreadable(), true);
     console.log('unreadable storage tests passed');
   }
 
@@ -250,6 +323,28 @@ const stat = (tab, text) => tab.P.getQuestionStats(`grade1:${text}`);
       const fresh = c.open();
       assert.deepEqual(['山', '火', '川'].map((text) => stat(fresh, text).seen), [1, 1, 1]);
       assert.deepEqual(Object.keys(c.store), [PROGRESS]);
+    }
+
+    // Two answers to one question, saved in the other order than they were given.
+    {
+      const c = browser();
+      const tabs = [c.open(), c.open()];
+      tabs[1].answer('山', false);
+      tabs[1].P.handOver();
+      c.close(tabs[1]);
+      clock += 5000;
+      tabs[0].answer('山');
+      const third = c.open();
+      clock += 5000;
+      third.answer('山', false);
+      tabs[0].P.handOver();
+      c.close(tabs[0]);
+      await c.save();
+      assert.deepEqual([...c.open().P.getRecentHistory()], [false, true, false]);
+      assert.equal(third.P.handOver(), true, 'nothing left');
+      third.fail.write = true;
+      third.answer('山');
+      assert.equal(third.P.handOver(), false, 'closing now would lose it');
     }
 
     // Leftovers that make no sense don't stop the good ones, or later saves.

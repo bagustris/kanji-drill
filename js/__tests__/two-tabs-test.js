@@ -47,6 +47,9 @@ const server = http.createServer((req, res) => {
   await answer(b, '山');
   await answer(b, '川');
   assert.deepEqual([await seen(a, '山'), await seen(b, '山')], [1, 1]);
+  // Both wait for the lock.
+  await until(holder, async () => (await navigator.locks.query()).pending.length === 2);
+  assert.equal(await holder.evaluate(() => localStorage.getItem('kanji-drill-progress')), null);
   await release(holder);
   for (const page of [a, b]) {
     await until(page, () => ProgressManager.getQuestionStats('grade1:山').seen === 2 && ProgressManager.isSeen('grade1:川')
