@@ -56,6 +56,10 @@ const state = {
   // revealed answer is waiting for the user to move on manually.
   advanceTimer: null,
   awaitingContinue: false,
+  // True while a revealed answer will move on by itself. つづける, →, Enter and
+  // Space skip the rest of that wait.
+  autoAdvancing: false,
+  answeredAt: 0,
   screen: 'home',
 };
 
@@ -71,6 +75,8 @@ const el = {
   gradeButtons: document.querySelectorAll('.grade-btn'),
   btnQuit: document.getElementById('btn-quit'),
   btnRetry: document.getElementById('btn-retry'),
+  btnRetryLabel: document.getElementById('btn-retry-label'),
+  summaryGradeDone: document.getElementById('summary-grade-done'),
   btnHome: document.getElementById('btn-home'),
   btnHomeTitle: document.getElementById('btn-home-title'),
   quizProgress: document.getElementById('quiz-progress'),
@@ -225,7 +231,7 @@ el.btnHomeTitle.addEventListener('click', () => showScreen('home'));
 el.btnRetry.addEventListener('click', () => startRound());
 el.quizContinue.addEventListener('click', () => {
   if (state.isLookup) stepLookup(1);
-  else if (state.awaitingContinue) advanceQuestion();
+  else continueQuiz();
 });
 el.quizGradeButtons.querySelectorAll('.quiz-grade-btn').forEach((btn) => {
   btn.addEventListener('click', () => gradeCard(btn.dataset.quality));
@@ -374,9 +380,9 @@ function speakReading(reading, onEnd) {
 // nothing is instant or interminable. With audio on this is only the floor — the
 // advance also waits for the utterance to finish (see handleAnswer).
 // Auto-advance's floor while example words are on screen (see handleAnswer)
-// — long enough for a quick read of the 熟語 list, short enough to still feel
-// automatic.
-const EXAMPLES_READ_MS = 5000;
+// — long enough for a glance at the 熟語 list, short enough to still feel
+// automatic. つづける skips it; turning auto-advance off gives unlimited time.
+const EXAMPLES_READ_MS = 2500;
 
 function advanceDelayMs(text, isCorrect) {
   const len = (text || '').length;
@@ -736,6 +742,7 @@ function showScreen(name) {
     state.advanceTimer = null;
   }
   state.awaitingContinue = false;
+  state.autoAdvancing = false;
   el.quizContinue.classList.add('hidden');
   // Lookup rides on the Learn flags; don't let them outlive the lookup.
   if (name !== 'quiz' && state.isLookup) {
@@ -895,7 +902,8 @@ function allReadingsHTML(q) {
 // the rest. QuestionSelector ranks within the last two groups.
 // A new kanji waits for another day if a look-alike of it is also new (in this
 // round, or first seen today): meeting both at once invites mixing them up. It
-// is still used when nothing else can fill the round.
+// is still used once no other new one is left, before repeating seen ones, so
+// つづける can always finish a grade.
 function areLookAlikes(a, b) {
   const lists = (x, y) => (similarKanji[x] || []).some(([neighbour]) => neighbour === y);
   return lists(a, b) || lists(b, a);
@@ -932,8 +940,8 @@ function pickQuestions(itemList, mode, count) {
     }
   };
   fill(fresh.filter((c) => !waiting.includes(c)), true);
-  fill(rest.filter((c) => ProgressManager.isSeen(c.id)), false);
   fill(waiting, false);
+  fill(rest.filter((c) => ProgressManager.isSeen(c.id)), false);
   return picked.map((c) => c.entry);
 }
 
@@ -2629,15 +2637,16 @@ document.addEventListener('keydown', (e) => {
     return;
   }
 
-  // While a revealed answer waits for a manual continue (auto-advance off),
-  // →/Enter/Space move on and 0 still quits; other keys are swallowed (the
+  // While a revealed answer is on screen, waiting for the learner or for
+  // auto-advance, →/Enter/Space move on and 0 still quits; other keys are swallowed (the
   // options are already disabled, so there's nothing to navigate to). This is
   // checked before arrow-nav so → advances rather than moving focus.
-  if (state.screen === 'quiz' && state.awaitingContinue) {
+  if (state.screen === 'quiz' && (state.awaitingContinue || state.autoAdvancing)) {
     if (e.key === '0') { el.btnQuit.click(); return; }
     if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar' || e.key === 'ArrowRight') {
       e.preventDefault();
-      advanceQuestion();
+      // A key still held down from choosing the answer must not skip it.
+      if (!(e.repeat && state.autoAdvancing)) continueQuiz();
     }
     return;
   }
@@ -3122,6 +3131,7 @@ function handleAnswer(selected, btnEl) {
   renderExamples(q, !isCorrect);
   el.quizClue.classList.add('hidden');
   state.lastAnswer = { selected, isCorrect };
+  state.answeredAt = performance.now();
   // Redrawn after the answer to add the sound clue (and, on a miss, forced on).
   if (state.mode === 'kanji') renderKanjiComposition(q.text, renderGen, !isCorrect);
   if (!isCorrect) renderHook(q);
@@ -3168,6 +3178,8 @@ function handleAnswer(selected, btnEl) {
     // that needs its own reading time the reading-length formula doesn't know
     // about.
     const delay = Math.max(advanceDelayMs(readText, isCorrect), (hasVisibleExamples(q) || similarShown) ? EXAMPLES_READ_MS : 0);
+    state.autoAdvancing = true;
+    el.quizContinue.classList.remove('hidden');
     const willSpeak = !!spokenText && audioEnabled() && AudioPlayer.isSupported();
     if (willSpeak) {
       // With audio on, don't cut the spoken reading off: advance only once BOTH
@@ -3196,7 +3208,16 @@ function handleAnswer(selected, btnEl) {
 
 function waitForContinue() {
   state.awaitingContinue = true;
+  state.autoAdvancing = false;
   el.quizContinue.classList.remove('hidden');
+}
+
+// つづける or its keys: moves on from a revealed answer, cutting an automatic wait
+// short. つづける can appear right under the choice just tapped, so the second half
+// of a double tap must not skip the answer.
+function continueQuiz() {
+  if (state.autoAdvancing && performance.now() - state.answeredAt < RecallCard.SETTLE_MS) return;
+  if (state.awaitingContinue || state.autoAdvancing) advanceQuestion();
 }
 
 // Opening Settings on a revealed answer stops it from moving on by itself: the
@@ -3219,6 +3240,7 @@ function advanceQuestion() {
     state.advanceTimer = null;
   }
   state.awaitingContinue = false;
+  state.autoAdvancing = false;
   el.quizContinue.classList.add('hidden');
   state.index++;
   if (state.index < state.questions.length) renderQuestion();
@@ -3243,8 +3265,28 @@ function summaryRowHTML(q) {
   return `<span>${display}</span><span class="missed-item-meaning">${q.meaning}</span><span>${readingHTML(reading)}</span>`;
 }
 
+// Questions of this grade and mode never answered yet; null in a review round,
+// which has no single grade to finish.
+function unseenLeft() {
+  if (state.isReview) return null;
+  return new Set(state.itemList
+    .map((entry) => ProgressManager.getQuestionId(state.mode, entry.sourceGrade, itemText(entry)))
+    .filter((id) => !ProgressManager.isSeen(id))).size;
+}
+
+// A new round already goes on through the grade (see pickQuestions), so while
+// unseen questions are left the button says so.
+function renderContinueRound() {
+  const left = unseenLeft();
+  el.btnRetryLabel.innerHTML = left > 0
+    ? `つづける（のこり ${left}）<span>Continue, ${left} left in this grade</span>`
+    : 'もう一回<span>Try again</span>';
+  el.summaryGradeDone.classList.toggle('hidden', left !== 0);
+}
+
 function showSummary() {
   showScreen('summary');
+  renderContinueRound();
 
   if (state.isLearn || state.isRecall) {
     const asked = state.questions.filter((q) => !q.isRetry).length;

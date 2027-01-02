@@ -13,6 +13,19 @@ The version shown in the app's Settings → About panel is read from the latest
 entry below (see `loadAppVersion()` in `js/app.js`), so this file is the single
 source of truth for the app version.
 
+## [Unreleased]
+
+### Added
+- After a round, つづける shows how many questions of the grade are left and goes
+  on with them. Once all have been seen, the summary says so.
+- つづける, →, Enter or Space skip the wait before the next question.
+
+### Changed
+- Auto-advance moves on after at least 2.5 seconds instead of 5 when examples or
+  look-alikes are shown.
+- New kanji held back because they look like one met today now come before
+  repeats of kanji already seen, so a grade can be finished in one day.
+
 ## [2026-12-30.1]
 
 ### Added

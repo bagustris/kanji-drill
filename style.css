@@ -1457,6 +1457,10 @@ html, body {
   font-weight: bold;
 }
 
+.summary-grade-done { font-weight: bold; color: var(--accent); }
+.summary-grade-done.hidden { display: none; }
+.summary-grade-done span { display: block; font-size: 0.7rem; font-weight: normal; color: var(--muted); }
+
 .summary-missed {
   text-align: left;
   margin: 1rem 0;
@@ -1532,6 +1536,9 @@ html, body {
 }
 
 .primary-btn:hover { background: var(--accent-dark); }
+
+/* Groups the label for app.js; its text and translation stack like any button's. */
+#btn-retry-label { display: contents; }
 
 .primary-btn .key-badge {
   border-color: rgba(255, 255, 255, 0.6);

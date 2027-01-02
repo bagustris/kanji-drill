@@ -1,5 +1,5 @@
 // Plain-Node tests for js/app.js: grade 1-2 kanji never show on'yomi in
-// katakana. Loads the app's scripts in index.html order with a stub page.
+// katakana, and つづける works through a whole grade. Loads the app's scripts in index.html order with a stub page.
 // Run with: node js/__tests__/app-tests.js
 const fs = require('fs');
 const path = require('path');
@@ -23,10 +23,13 @@ const element = () => new Proxy(function () {}, {
 
 function loadApp(missing = []) {
   const byId = {};
+  const stored = {};
   const context = vm.createContext({
     console, setTimeout, clearTimeout, performance, navigator: {}, history: { state: null },
     location: { protocol: 'http:' }, matchMedia: () => ({ matches: false }), addEventListener: () => {},
-    localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    localStorage: {
+      getItem: (key) => stored[key] ?? null, setItem: (key, value) => { stored[key] = value; }, removeItem: (key) => { delete stored[key]; },
+    },
     document: {
       addEventListener: () => {},
       getElementById: (id) => (byId[id] ||= element()),
@@ -68,4 +71,20 @@ const choices = (app, grade, kanji) => app.run(`loadData('kanji', ${grade}).then
   assert.doesNotMatch(first, KATAKANA);
   assert.match(second, /院.*イン/);
   console.log('grade 1-2 search result test passed');
+
+  // Continuing a grade: every round brings only new kanji until none is left,
+  // look-alikes of today's kanji included.
+  const grade = loadApp();
+  await grade.run("Promise.all([loadData('kanji', 1), loadSimilarKanji()]).then(([items]) => { state.mode = 'kanji'; state.itemList = items; })");
+  let left = grade.run('unseenLeft()');
+  assert.equal(left, 80);
+  while (left > 0) {
+    grade.run(`pickQuestions(state.itemList, 'kanji', 10)
+      .forEach((e) => ProgressManager.recordAnswer('kanji', e.sourceGrade, e.kanji, true, null, 1000))`);
+    assert.equal(grade.run('unseenLeft()'), left - 10);
+    left -= 10;
+  }
+  grade.run('state.isReview = true');
+  assert.equal(grade.run('unseenLeft()'), null);
+  console.log('continue-a-grade test passed');
 })().catch((err) => { console.error(err); process.exitCode = 1; });
