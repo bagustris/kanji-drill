@@ -354,7 +354,7 @@ GitHub Pages as it does locally.
   (`OPERATIONS`) that shows at once and waits in `pending`; `commit()` applies it
   to the newest stored record under a lock shared by all tabs (Web Locks). It is
   dropped only if that grade or everything was reset or restored after it was made.
-  A closing tab leaves what it couldn't save under `kanji-drill-unsaved:<tab>`, and
+  A closing tab leaves what it couldn't save under `kanji-drill-unsaved:<id>`, and
   the next save in any tab takes it over. An open tab from before this existed takes
   no lock, so close old tabs after an update; the app now offers a reload.
 - **When storage is full or blocked**, answers of the session stay in memory, a bar
