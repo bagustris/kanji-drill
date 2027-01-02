@@ -13,7 +13,7 @@ The version shown in the app's Settings → About panel is read from the latest
 entry below (see `loadAppVersion()` in `js/app.js`), so this file is the single
 source of truth for the app version.
 
-## [Unreleased]
+## [2027-01-02.3]
 
 ### Added
 - The きょう card shows what you did today: new kanji, kanji reviewed,
