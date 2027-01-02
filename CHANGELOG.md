@@ -13,7 +13,7 @@ The version shown in the app's Settings → About panel is read from the latest
 entry below (see `loadAppVersion()` in `js/app.js`), so this file is the single
 source of truth for the app version.
 
-## [Unreleased]
+## [2027-01-02.2]
 
 ### Added
 - きょう card on the home screen: a daily plan of about 15 minutes (review, 5 new
