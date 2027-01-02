@@ -18,6 +18,8 @@ source of truth for the app version.
 ### Added
 - After a round, つづける shows how many questions of the grade are left and goes
   on with them. Once all have been seen, the summary says so.
+- もう一回 now repeats the same questions, as practice that isn't recorded. It
+  used to start a new round, which つづける does now.
 - つづける, →, Enter or Space skip the wait before the next question.
 
 ### Changed

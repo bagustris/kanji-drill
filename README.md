@@ -107,8 +107,11 @@ The main concept is "how kanji is read in particular words" and "how to associat
   Opening Settings on a revealed answer stops the timer; つづける moves on.
 - **Continue a grade (つづける)** — after a round, the main button shows how many
   questions of that grade you haven't seen yet and goes on with them (due reviews
-  and misses first). Once you have seen them all it becomes もう一回. Review
-  rounds always show もう一回.
+  and misses first). Once you have seen them all, and in review rounds, it
+  simply starts the next round.
+- **Try again (もう一回)** — repeats the questions of the round just played, in a
+  new order. It is scored but practice only: nothing is recorded, so it can't
+  change your progress or review dates.
 - **Recall first (思い出してから選ぶ)** — the four choices stay hidden until you
   tap 見る (or press Enter/Space/→), so you recall the answer before you can
   recognise it. Answer time is measured up to that tap. On by default.

@@ -60,6 +60,8 @@ const state = {
   // Space skip the rest of that wait.
   autoAdvancing: false,
   answeredAt: 0,
+  // True while もう一回 repeats the round just played: scored, never recorded.
+  isReplay: false,
   screen: 'home',
 };
 
@@ -74,8 +76,9 @@ const el = {
   gradeCounts: document.querySelectorAll('.grade-count'),
   gradeButtons: document.querySelectorAll('.grade-btn'),
   btnQuit: document.getElementById('btn-quit'),
+  btnNextRound: document.getElementById('btn-next-round'),
+  btnNextRoundLabel: document.getElementById('btn-next-round-label'),
   btnRetry: document.getElementById('btn-retry'),
-  btnRetryLabel: document.getElementById('btn-retry-label'),
   summaryGradeDone: document.getElementById('summary-grade-done'),
   btnHome: document.getElementById('btn-home'),
   btnHomeTitle: document.getElementById('btn-home-title'),
@@ -228,7 +231,8 @@ el.recommendationBanner.addEventListener('click', () => {
 el.btnQuit.addEventListener('click', () => showScreen('home'));
 el.btnHome.addEventListener('click', () => showScreen('home'));
 el.btnHomeTitle.addEventListener('click', () => showScreen('home'));
-el.btnRetry.addEventListener('click', () => startRound());
+el.btnNextRound.addEventListener('click', () => startRound());
+el.btnRetry.addEventListener('click', () => replayRound());
 el.quizContinue.addEventListener('click', () => {
   if (state.isLookup) stepLookup(1);
   else continueQuiz();
@@ -1602,7 +1606,7 @@ function startRound() {
   // narrows which questions get selected; buildQuestion always gets the full
   // state.itemList regardless, so distractor generation keeps its normal
   // candidate pool even when only a handful of leeches are being drilled.
-  // Re-applied here (rather than once in startSession) so Retry — which
+  // Re-applied here (rather than once in startSession) so つづける — which
   // calls startRound() directly — picks up any leech cleared or newly
   // created by the round just played, instead of reusing a stale snapshot.
   const pool = state.pickPool ? state.pickPool(state.itemList) : state.itemList;
@@ -1616,7 +1620,21 @@ function startRound() {
   const configuredSize = SettingsManager.get('roundSize');
   const roundSize = configuredSize === 'all' ? pool.length : configuredSize;
   const count = Math.min(roundSize, pool.length);
-  state.questions = pickQuestions(pool, state.mode, count).map((entry) => ({ entry }));
+  beginRound(pickQuestions(pool, state.mode, count).map((entry) => ({ entry })));
+}
+
+// もう一回: the same questions (same readings and choices) in a new order. Practice
+// only: a right answer minutes after seeing it says little, so it must not clear
+// a lapse or move a review.
+function replayRound() {
+  const questions = state.questions.filter((q) => !q.isRetry)
+    .map((q) => (q.options ? { ...q, options: shuffle(q.options) } : q));
+  beginRound(shuffle(questions), true);
+}
+
+function beginRound(questions, isReplay = false) {
+  state.questions = questions;
+  state.isReplay = isReplay;
   state.index = 0;
   state.score = 0;
   state.missed = [];
@@ -2245,7 +2263,7 @@ function gradeRecallCard(quality) {
   // A repeat within the round is practice only, as in the quiz: the first try
   // is the one that is recorded and scored.
   if (!q.isRetry) {
-    ProgressManager.recordLearnAnswer(state.mode, q.sourceGrade, q.text, quality, { recall: true, hinted: card.hinted });
+    if (!state.isReplay) ProgressManager.recordLearnAnswer(state.mode, q.sourceGrade, q.text, quality, { recall: true, hinted: card.hinted });
     if (quality === 'again') state.learnAgainItems.push(q);
     else if (card.hinted) state.hintedItems.push(q);
     else state.score++;
@@ -2490,7 +2508,7 @@ function getNavGroups() {
     ];
   }
   if (state.screen === 'summary') {
-    return [{ items: [el.btnRetry, el.btnHome], cols: 1 }];
+    return [{ items: [el.btnNextRound, el.btnRetry, el.btnHome], cols: 1 }];
   }
   return [];
 }
@@ -2561,8 +2579,8 @@ const MODE_KEYS = {
 
 // Keyboard shortcuts, mirrored by the on-screen key-badges: MODE_KEYS switch
 // mode and 1-9 pick a grade on the home screen,
-// 1-4 pick a quiz option (matching the 2x2 grid order) and 0 quits, 1/2 retry
-// or return home on the summary screen. On a recall card Enter/Space/→ reveal
+// 1-4 pick a quiz option (matching the 2x2 grid order) and 0 quits. On the
+// summary screen 1 continues, 2 repeats the round and 3 returns home. On a recall card Enter/Space/→ reveal
 // the answer, h opens the hint, and 1-4 grade once it is revealed. Arrow keys move focus between
 // on-screen buttons on every screen.
 document.addEventListener('keydown', (e) => {
@@ -2702,8 +2720,9 @@ document.addEventListener('keydown', (e) => {
   }
 
   if (state.screen === 'summary') {
-    if (e.key === '1') el.btnRetry.click();
-    else if (e.key === '2') el.btnHome.click();
+    if (e.key === '1') el.btnNextRound.click();
+    else if (e.key === '2') el.btnRetry.click();
+    else if (e.key === '3') el.btnHome.click();
   }
 });
 
@@ -3041,7 +3060,7 @@ function gradeCard(quality) {
   if (performance.now() - state.questionShownAt < RecallCard.SETTLE_MS) return;
   const q = state.questions[state.index];
 
-  ProgressManager.recordLearnAnswer(state.mode, q.sourceGrade, q.text, quality);
+  if (!state.isReplay) ProgressManager.recordLearnAnswer(state.mode, q.sourceGrade, q.text, quality);
   state.learnCounts[quality] += 1;
   if (quality === 'again') state.learnAgainItems.push(q);
   else state.score++;
@@ -3142,7 +3161,7 @@ function handleAnswer(selected, btnEl) {
   // A repeat within the round is practice only: a right answer seconds after
   // seeing the reading says little, and must not clear the lapse.
   if (!q.isRetry) {
-    ProgressManager.recordAnswer(state.mode, q.sourceGrade, q.text, isCorrect, selected, latencyMs);
+    if (!state.isReplay) ProgressManager.recordAnswer(state.mode, q.sourceGrade, q.text, isCorrect, selected, latencyMs);
     if (isCorrect) { state.score++; state.correctItems.push(q); }
     else state.missed.push(q);
   }
@@ -3274,13 +3293,13 @@ function unseenLeft() {
     .filter((id) => !ProgressManager.isSeen(id))).size;
 }
 
-// A new round already goes on through the grade (see pickQuestions), so while
-// unseen questions are left the button says so.
+// A new round goes on through the grade (see pickQuestions), so the button says
+// how many unseen questions are left.
 function renderContinueRound() {
   const left = unseenLeft();
-  el.btnRetryLabel.innerHTML = left > 0
+  el.btnNextRoundLabel.innerHTML = left > 0
     ? `つづける（のこり ${left}）<span>Continue, ${left} left in this grade</span>`
-    : 'もう一回<span>Try again</span>';
+    : 'つづける<span>Next round</span>';
   el.summaryGradeDone.classList.toggle('hidden', left !== 0);
 }
 

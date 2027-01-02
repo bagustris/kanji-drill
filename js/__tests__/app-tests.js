@@ -25,7 +25,7 @@ function loadApp(missing = []) {
   const byId = {};
   const stored = {};
   const context = vm.createContext({
-    console, setTimeout, clearTimeout, performance, navigator: {}, history: { state: null },
+    console, setTimeout, clearTimeout, performance, navigator: {}, history: { state: null, pushState: () => {}, back: () => {} },
     location: { protocol: 'http:' }, matchMedia: () => ({ matches: false }), addEventListener: () => {},
     localStorage: {
       getItem: (key) => stored[key] ?? null, setItem: (key, value) => { stored[key] = value; }, removeItem: (key) => { delete stored[key]; },
@@ -87,4 +87,27 @@ const choices = (app, grade, kanji) => app.run(`loadData('kanji', ${grade}).then
   grade.run('state.isReview = true');
   assert.equal(grade.run('unseenLeft()'), null);
   console.log('continue-a-grade test passed');
+
+  // もう一回: the same questions without the in-round repeats, and nothing recorded.
+  const again = loadApp();
+  await again.run("loadData('kanji', 1).then((items) => { state.mode = 'kanji'; state.itemList = items; startRound(); })");
+  const play = () => again.run(`while (state.screen === 'quiz') {
+    const q = state.questions[state.index];
+    handleAnswer(state.index === 0 ? q.options.find((o) => o !== q.correctReading) : q.correctReading, null);
+    advanceQuestion();
+  }`);
+  const asked = () => again.run("state.questions.filter((q) => !q.isRetry).map((q) => q.text + q.correctReading).sort().join()");
+  const saved = () => again.run("localStorage.getItem('kanji-drill-progress')");
+  play();
+  const [questions, progress] = [asked(), saved()];
+  assert.ok(progress.includes('"seen":1'));
+  again.run('replayRound()');
+  assert.equal(again.run('state.questions.length'), 10);
+  play();
+  assert.equal(asked(), questions);
+  assert.equal(saved(), progress);
+  assert.equal(again.run('state.score'), 9);
+  again.run('startRound()');
+  assert.equal(again.run('state.isReplay'), false);
+  console.log('try-again test passed');
 })().catch((err) => { console.error(err); process.exitCode = 1; });
