@@ -110,8 +110,27 @@ The main concept is "how kanji is read in particular words" and "how to associat
   and misses first). Once you have seen them all, and in review rounds, it
   simply starts the next round.
 - **Try again (もう一回)** — repeats the questions of the round just played, in a
-  new order. It is scored but practice only: nothing is recorded, so it can't
-  change your progress or review dates.
+  new order. It is scored but practice only: only the time is recorded, so it
+  can't change your progress or review dates.
+- **Daily plan (きょう)** — a card on the home screen with about 15 minutes of
+  kanji study, in order (press T to start the next step):
+  1. **Review** kanji from earlier days that are due. Done when none are left, or
+     after 6 minutes, so a backlog never blocks the rest.
+  2. **5 new kanji** as Learn cards, which show the parts. They come from the
+     grade where you last met something new. New kanji met in a quiz count too.
+  3. **Read words and sentences** for 4 minutes: words using today's kanji first,
+     then words made only of kanji you know.
+
+  The summary's main button leads to the next step. The rules are in
+  `js/learning/plan/DailyPlan.js`.
+- **Study time** — the card shows today's minutes and the last 7 days. Time counts
+  while a round or a looked-up kanji is on screen, and stops a minute after your
+  last tap, key or scroll. It starts from the version that added it, and is part
+  of the backup.
+- **Daily reminder (毎日のお知らせ)** — adds a daily event to your own calendar, by
+  Google Calendar link or `.ics` file. The app has no server, so it can't notify
+  you while closed, and the calendar doesn't know whether you studied. To stop or
+  change it, edit the event in the calendar.
 - **Recall first (思い出してから選ぶ)** — the four choices stay hidden until you
   tap 見る (or press Enter/Space/→), so you recall the answer before you can
   recognise it. Answer time is measured up to that tap. On by default.

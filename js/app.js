@@ -62,6 +62,10 @@ const state = {
   answeredAt: 0,
   // True while もう一回 repeats the round just played: scored, never recorded.
   isReplay: false,
+  // Which step of the daily plan this session was started as, or null.
+  planStep: null,
+  // Returns the size of a round that ignores the roundSize setting, or null.
+  roundLimit: null,
   screen: 'home',
 };
 
@@ -80,6 +84,15 @@ const el = {
   btnNextRoundLabel: document.getElementById('btn-next-round-label'),
   btnRetry: document.getElementById('btn-retry'),
   summaryGradeDone: document.getElementById('summary-grade-done'),
+  summaryPlanDone: document.getElementById('summary-plan-done'),
+  todayMinutes: document.getElementById('today-minutes'),
+  todayGoal: document.getElementById('today-goal'),
+  todayNote: document.getElementById('today-note'),
+  todaySteps: document.querySelectorAll('.today-step'),
+  todayWeek: document.getElementById('today-week'),
+  reminderTime: document.getElementById('reminder-time'),
+  btnReminderGoogle: document.getElementById('btn-reminder-google'),
+  btnReminderIcs: document.getElementById('btn-reminder-ics'),
   btnHome: document.getElementById('btn-home'),
   btnHomeTitle: document.getElementById('btn-home-title'),
   quizProgress: document.getElementById('quiz-progress'),
@@ -231,7 +244,11 @@ el.recommendationBanner.addEventListener('click', () => {
 el.btnQuit.addEventListener('click', () => showScreen('home'));
 el.btnHome.addEventListener('click', () => showScreen('home'));
 el.btnHomeTitle.addEventListener('click', () => showScreen('home'));
-el.btnNextRound.addEventListener('click', () => startRound());
+el.btnNextRound.addEventListener('click', () => {
+  const next = state.planStep === null ? null : nextPlanStep();
+  if (next && next.id !== state.planStep) startPlanStep(next.id);
+  else startRound();
+});
 el.btnRetry.addEventListener('click', () => replayRound());
 el.quizContinue.addEventListener('click', () => {
   if (state.isLookup) stepLookup(1);
@@ -270,6 +287,7 @@ function registerTotalQuestionCounts() {
 // An app left open shows the reviews of the day it was opened on: count them
 // again when the learner comes back to it.
 document.addEventListener('visibilitychange', () => {
+  updateStudyTimer();
   if (!document.hidden && state.screen === 'home') renderDashboard();
 });
 
@@ -298,7 +316,169 @@ function renderDashboard() {
   // exactly what flips review from unavailable to available.
   renderReviewButton(leechCount);
   renderRecommendation(mode, leechCount);
+  if (state.screen === 'home') renderToday();
 }
+
+// ---- Daily plan (きょう) ----------------------------------------------------
+// DailyPlan decides what is done and what comes next, StudyTimer counts the time,
+// StudyReminder builds the calendar event. The plan is about kanji, whatever mode
+// is selected below it.
+
+const studyTimer = StudyTimer.create();
+const SAVE_TIME_EVERY_MS = 60 * 1000;
+
+// Which step the time on screen counts for; null when nothing is being studied.
+function studyStep() {
+  if (document.hidden || state.screen === 'home') return null;
+  if (state.planStep) return state.planStep;
+  return state.isReview && state.mode === 'kanji' ? 'review' : 'other';
+}
+
+// Called whenever the screen changes or the app is hidden. Time is saved then, and
+// about once a minute while studying, not on every tap: each save writes the whole
+// progress record.
+function updateStudyTimer() {
+  const now = performance.now();
+  studyTimer.setStep(studyStep(), now);
+  ProgressManager.addStudyTime(studyTimer.take(now));
+}
+
+['pointerdown', 'keydown', 'scroll'].forEach((type) => document.addEventListener(type, () => {
+  studyTimer.input(performance.now());
+  if (studyTimer.pendingMs() >= SAVE_TIME_EVERY_MS) ProgressManager.addStudyTime(studyTimer.take(performance.now()));
+}, { capture: true, passive: true }));
+window.addEventListener('pagehide', updateStudyTimer);
+
+function planNumbers() {
+  const [{ steps }] = ProgressManager.getStudyDays(1);
+  return {
+    due: ProgressManager.getOldDueCount('kanji'),
+    reviewMs: steps.review || 0,
+    newToday: ProgressManager.getFirstSeenToday('kanji').length,
+    newLeft: ProgressManager.getNextNewGrade('kanji') !== null,
+    readMs: steps.read || 0,
+    known: studiedGrades('kanji').length > 0,
+  };
+}
+
+function nextPlanStep() {
+  return DailyPlan.next(DailyPlan.steps(planNumbers()));
+}
+
+const PLAN_LABELS = { review: ['ふくしゅう', 'Review'], new: ['新しい漢字', 'New kanji'], read: ['言葉と文を読む', 'Read words and sentences'] };
+
+function renderToday() {
+  const numbers = planNumbers();
+  const steps = DailyPlan.steps(numbers);
+  const next = DailyPlan.next(steps);
+  const minutes = (ms) => Math.floor(ms / 60000);
+  const goal = (ms, limit) => `${Math.min(minutes(ms), minutes(limit))} / ${minutes(limit)}分`;
+  const amount = {
+    review: numbers.due > 0 ? `${numbers.due}問・${goal(numbers.reviewMs, DailyPlan.GOALS.reviewMs)}` : 'なし None due',
+    new: numbers.newLeft ? `${Math.min(numbers.newToday, DailyPlan.GOALS.newKanji)} / ${DailyPlan.GOALS.newKanji}字` : 'ぜんぶ見ました All seen',
+    read: numbers.known ? goal(numbers.readMs, DailyPlan.GOALS.readMs) : '漢字のあとで After some kanji',
+  };
+  const span = (className, text) => {
+    const node = document.createElement('span');
+    node.className = className;
+    node.textContent = text;
+    return node;
+  };
+  el.todaySteps.forEach((btn, i) => {
+    const step = steps.find(({ id }) => id === btn.dataset.step);
+    const [label, english] = PLAN_LABELS[step.id];
+    btn.disabled = !step.available;
+    btn.classList.toggle('done', step.done);
+    btn.classList.toggle('next', step === next);
+    const mark = span('today-mark', step.done ? '✓' : String(i + 1));
+    if (step.done) mark.setAttribute('aria-label', 'done');
+    const name = span('today-label', label);
+    name.append(span('', english));
+    btn.replaceChildren(mark, name, span('today-amount', amount[step.id]));
+  });
+
+  const week = ProgressManager.getStudyDays(7);
+  const today = week[6];
+  el.todayMinutes.textContent = minutes(today.ms);
+  el.todayGoal.textContent = `めやす ${minutes(DailyPlan.TOTAL_MS)}分 / goal ${minutes(DailyPlan.TOTAL_MS)} min`;
+  const missed = week[5].ms === 0 && week.slice(0, 5).some((day) => day.ms > 0);
+  el.todayNote.textContent = next === null ? 'きょうの分はおわり！ Today\'s plan is done'
+    : today.ms > 0 ? 'その調子！ Keep going'
+    : missed ? 'きのうはお休みでした。きょうは少しだけでも No study yesterday. Even a little today helps'
+    : 'きょうはまだです Not started today';
+  const most = Math.max(DailyPlan.TOTAL_MS, ...week.map((day) => day.ms));
+  el.todayWeek.replaceChildren(...week.map((day) => {
+    const column = span('today-day', '');
+    const bar = span('today-bar', '');
+    bar.style.height = `${day.ms > 0 ? Math.max(8, Math.round((day.ms / most) * 100)) : 0}%`;
+    const track = span('today-track', '');
+    track.append(bar);
+    column.append(track, span('', '日月火水木金土'[day.date.getDay()]));
+    return column;
+  }));
+  el.todayWeek.setAttribute('aria-label', `Minutes studied, last 7 days: ${week.map((day) => minutes(day.ms)).join(', ')}`);
+}
+
+el.todaySteps.forEach((btn) => btn.addEventListener('click', () => startPlanStep(btn.dataset.step)));
+
+async function startPlanStep(step) {
+  const grades = studiedGrades('kanji');
+  const idOf = (mode, entry) => ProgressManager.getQuestionId(mode, entry.sourceGrade, itemText(entry));
+  if (step === 'review') {
+    await startSession('kanji', {
+      grade: null, isReview: true, planStep: step, studyMode: studyModeFor('kanji'),
+      load: cumulativeLoader('kanji', grades),
+      // With nothing due any more, つづける goes on as a normal ふくしゅう round.
+      pickPool: (items) => {
+        const due = items.filter((entry) => ProgressManager.isOldDue(idOf('kanji', entry)));
+        return due.length > 0 ? due : seenPickPool('kanji')(items);
+      },
+    });
+  } else if (step === 'new') {
+    // Learn cards: readings, meaning and the parts the kanji is made of.
+    const grade = ProgressManager.getNextNewGrade('kanji');
+    if (grade === null) return;
+    await startSession('kanji', {
+      grade, planStep: step, studyMode: 'learn', load: () => loadData('kanji', grade),
+      pickPool: (items) => items.filter((entry) => !ProgressManager.isSeen(idOf('kanji', entry))),
+      roundLimit: () => DailyPlan.newRoundSize(ProgressManager.getFirstSeenToday('kanji').length),
+    });
+  } else {
+    if (grades.length === 0) return;
+    // Learn cards of words, which show the reading, meaning and example sentences.
+    await startSession('word', {
+      grade: null, isReview: true, planStep: step, studyMode: 'learn', load: cumulativeLoader('word', grades),
+      pickPool: (items) => DailyPlan.wordsToRead(shuffle(items), {
+        today: new Set(ProgressManager.getFirstSeenToday('kanji')),
+        known: new Set(ProgressManager.getSeenTexts('kanji')),
+        readToday: (entry) => ProgressManager.wasSeenToday(idOf('word', entry)),
+      }, roundSizeFor(items)),
+    });
+  }
+}
+
+function saveFile(text, type, name) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+function initReminder() {
+  const appUrl = location.origin + location.pathname;
+  el.btnReminderGoogle.addEventListener('click', () => {
+    if (!el.reminderTime.reportValidity()) return;
+    const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
+    window.open(StudyReminder.googleUrl(el.reminderTime.value, appUrl, timeZone), '_blank', 'noopener');
+  });
+  el.btnReminderIcs.addEventListener('click', () => {
+    if (!el.reminderTime.reportValidity()) return;
+    saveFile(StudyReminder.ics(el.reminderTime.value, appUrl), 'text/calendar', 'kanji-drill-reminder.ics');
+  });
+}
+initReminder();
 
 // One "what to do next" nudge above the grade grid — RecommendationEngine
 // (js/learning/recommendation/) turns this mode's per-grade stats and にがて
@@ -610,12 +790,7 @@ function initBackup() {
   const say = (text) => { el.backupHint.textContent = text; el.backupHint.classList.remove('hidden'); };
 
   el.btnBackupSave.addEventListener('click', () => {
-    const url = URL.createObjectURL(new Blob([Backup.create(stores)], { type: 'application/json' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = Backup.fileName();
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    saveFile(Backup.create(stores), 'application/json', Backup.fileName());
   });
 
   el.btnBackupRestore.addEventListener('click', () => {
@@ -757,6 +932,8 @@ function showScreen(name) {
   Object.entries(el.screens).forEach(([key, section]) => {
     section.classList.toggle('hidden', key !== name);
   });
+  updateStudyTimer();
+  if (name === 'home') renderToday();
   syncHistory();
 }
 
@@ -1561,7 +1738,7 @@ async function startCumulative(mode, { weak = false } = {}) {
   });
 }
 
-async function startSession(mode, { grade, isReview = false, studyMode, load, pickPool = null }) {
+async function startSession(mode, { grade, isReview = false, studyMode, load, pickPool = null, planStep = null, roundLimit = null }) {
   el.loadError.classList.add('hidden');
   const myLookupGen = ++lookupGen; // cancels a still-loading lookup or round
   try {
@@ -1589,6 +1766,8 @@ async function startSession(mode, { grade, isReview = false, studyMode, load, pi
     // doc comment on state.pickPool for why startRound() re-applies it fresh
     // on every round rather than freezing the leech set here.
     state.pickPool = pickPool;
+    state.planStep = planStep;
+    state.roundLimit = roundLimit;
     renderDashboard();
     startRound();
   } catch (err) {
@@ -1599,6 +1778,12 @@ async function startSession(mode, { grade, isReview = false, studyMode, load, pi
       : '読み込みに失敗しました。ページを再読み込みしてください。';
     el.loadError.classList.remove('hidden');
   }
+}
+
+// Questions per round, from Settings.
+function roundSizeFor(pool) {
+  const configuredSize = SettingsManager.get('roundSize');
+  return configuredSize === 'all' ? pool.length : configuredSize;
 }
 
 function startRound() {
@@ -1617,9 +1802,7 @@ function startRound() {
     showScreen('home');
     return;
   }
-  const configuredSize = SettingsManager.get('roundSize');
-  const roundSize = configuredSize === 'all' ? pool.length : configuredSize;
-  const count = Math.min(roundSize, pool.length);
+  const count = Math.min(state.roundLimit ? state.roundLimit() : roundSizeFor(pool), pool.length);
   beginRound(pickQuestions(pool, state.mode, count).map((entry) => ({ entry })));
 }
 
@@ -2484,6 +2667,7 @@ function getNavGroups() {
   if (state.screen === 'home') {
     const grids = document.querySelectorAll('.grade-grid');
     return [
+      { items: enabledItems(el.todaySteps), cols: 1 },
       // cols tracks the on-screen layout: each mode toggle is a single flex
       // row, so its column count is however many mode buttons it has.
       ...[...el.modeToggles].map((row) => ({ items: enabledItems(row.children), cols: row.children.length })),
@@ -2618,6 +2802,9 @@ document.addEventListener('keydown', (e) => {
     return;
   }
 
+  // Nor may the digits of the reminder time start a grade.
+  if (e.target === el.reminderTime) return;
+
   if (state.screen === 'quiz' && state.isLookup) {
     if (e.key === '0') { el.btnQuit.click(); return; }
     // Enter/Space on a focused button (Quit, Next, a usage sentence) is that
@@ -2703,6 +2890,11 @@ document.addEventListener('keydown', (e) => {
     const key = e.key.toLowerCase();
     if (MODE_KEYS[key]) {
       document.querySelector(`.mode-btn[data-mode="${MODE_KEYS[key]}"]`).click();
+      return;
+    }
+    if (key === 't') {
+      const next = nextPlanStep();
+      if (next) startPlanStep(next.id);
       return;
     }
     if (key === 'r') {
@@ -2957,6 +3149,8 @@ async function openLookup(entries) {
   state.isRecall = false;
   state.isLookup = true;
   state.pickPool = null;
+  state.planStep = null;
+  state.roundLimit = null;
   state.itemList = entries;
   state.questions = entries.map((entry) => ({
     ...buildCard(entry, 'kanji'),
@@ -3311,10 +3505,19 @@ function unseenLeft() {
 // how many unseen questions are left.
 function renderContinueRound() {
   const left = unseenLeft();
+  const planned = state.planStep === null ? null : nextPlanStep();
+  el.summaryPlanDone.classList.toggle('hidden', state.planStep === null || planned !== null);
+  el.summaryGradeDone.classList.toggle('hidden', left !== 0);
+  if (planned && planned.id !== state.planStep) {
+    const [label, gloss] = PLAN_LABELS[planned.id];
+    const next = document.createElement('span');
+    next.textContent = `Next: ${gloss}`;
+    el.btnNextRoundLabel.replaceChildren(`つぎ：${label}`, next);
+    return;
+  }
   const english = document.createElement('span');
   english.textContent = left > 0 ? `Continue, ${left} left in this grade` : 'Next round';
   el.btnNextRoundLabel.replaceChildren(left > 0 ? `つづける（のこり ${left}）` : 'つづける', english);
-  el.summaryGradeDone.classList.toggle('hidden', left !== 0);
 }
 
 function showSummary() {

@@ -57,6 +57,41 @@ assert.equal(weak('水'), true);
 answer('水', true);
 assert.equal(weak('水'), true);
 
+// Study time, by day.
+storeFromOutside({ questions: {} });
+const ms = (count) => P.getStudyDays(count).map((day) => day.ms).join();
+assert.equal(ms(2), '0,0', 'data from before study time existed');
+P.addStudyTime({ review: 1000.4 });
+P.addStudyTime({ review: 500, read: 200 });
+P.addStudyTime({});
+assert.equal(P.getStudyDays(1)[0].steps.review, 1500);
+nextDay(); nextDay();
+P.addStudyTime({ other: 50 });
+assert.equal(ms(4), '0,1700,0,50', 'a day without study stays empty');
+for (let i = 0; i < 400; i++) { nextDay(); P.addStudyTime({ other: 1 }); }
+assert.equal(Object.keys(P.load().days).length, 366, 'about a year is kept');
+
+// What the daily plan asks.
+storeFromOutside({ questions: {} });
+[1, 2, 3].forEach((grade) => P.setTotalQuestions('kanji', grade, 2));
+P.setTotalQuestions('word', 1, 9);
+assert.equal(P.getNextNewGrade('kanji'), 1, 'starts with grade 1');
+P.recordAnswer('kanji', 2, '引', true);
+assert.equal(P.getNextNewGrade('kanji'), 2, 'goes on where the learner is');
+P.recordAnswer('kanji', 2, '羽', false);
+assert.equal(P.getNextNewGrade('kanji'), 3, 'then the next grade');
+assert.equal(P.getOldDueCount('kanji'), 0, 'missed today for the first time: not a review yet');
+assert.equal(P.getDueCount('kanji'), 1);
+assert.equal(P.getSeenTexts('kanji').join(''), '引羽');
+assert.equal(P.wasSeenToday('grade2:引'), true);
+nextDay();
+assert.equal(P.getOldDueCount('kanji'), 2);
+assert.equal(P.wasSeenToday('grade2:引'), false);
+['医', '員'].forEach((text) => P.recordAnswer('kanji', 3, text, true));
+assert.equal(P.getNextNewGrade('kanji'), 1, 'then what was skipped');
+['一', '右'].forEach((text) => P.recordAnswer('kanji', 1, text, true));
+assert.equal(P.getNextNewGrade('kanji'), null);
+
 console.log('progress tests passed');
 
 // A third, correct try can still leave accuracy under half.
